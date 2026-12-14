@@ -1,6 +1,20 @@
+import java.io.File
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+// --- Release signing: keystore.properties and the .jks live OUTSIDE the repo, in D:\AI\Keys ---
+val keystoreKeysDir = File("D:/AI/Keys")
+val keystorePropsFile = keystoreKeysDir.resolve("keystore.properties").takeIf { it.exists() }
+    ?: rootProject.file("keystore.properties") // fallback: repo root (local setup only)
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        FileInputStream(keystorePropsFile).use { load(it) }
+    }
 }
 
 android {
@@ -13,17 +27,39 @@ android {
         applicationId = "com.mynissan.skyline"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
+        versionCode = 5
         versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (keystorePropsFile.exists()) {
+            create("release") {
+                // Absolute path in keystore.properties (e.g. D:/AI/Keys/skydash-release.jks);
+                // relative paths resolve against the folder that contains keystore.properties.
+                storeFile = keystoreProps.getProperty("storeFile")?.let { raw ->
+                    val f = File(raw)
+                    if (f.isAbsolute) f else keystorePropsFile.parentFile.resolve(raw)
+                }
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // R8 must not strip classes/resources: minify & resource shrinking disabled,
+            // and the AGP optimization (packageScope) is turned off.
+            isMinifyEnabled = false
+            isShrinkResources = false
             optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+                enable = false
+            }
+            if (keystorePropsFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }
@@ -34,6 +70,23 @@ android {
     buildFeatures {
         compose = true
     }
+}
+
+// Rename release APK output to SkyDash_v<versionName>.apk (e.g. SkyDash_v1.1.apk)
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.outputs.forEach { output ->
+            output.outputFileName.set("SkyDash_v${output.versionName.get()}.apk")
+        }
+    }
+}
+
+// Convenience task: builds the release APK and copies it to the project root.
+tasks.register<Copy>("copyReleaseApk") {
+    dependsOn("assembleRelease")
+    from(layout.buildDirectory.dir("outputs/apk/release"))
+    include("SkyDash_v*.apk")
+    into(rootDir)
 }
 
 dependencies {

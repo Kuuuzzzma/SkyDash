@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mynissan.skyline.screens.settings.SettingsAppTab
 import com.mynissan.skyline.screens.settings.SettingsAppearanceTab
 import com.mynissan.skyline.screens.settings.SettingsAutoTab
 import com.mynissan.skyline.screens.settings.SettingsNavigationTab
@@ -40,7 +41,7 @@ fun SettingsTabScreen(d: RbTelemetry, profile: CarProfile) {
     val accentColor = Color(accentHex)
     val panelBorderColor = Color(borderHex)
 
-    // 4 подвкладки: общие авто, оформление и звук, навигация, сигналы и пороги
+    // 5 подвкладок: общие авто, оформление, навигация, сигналы/пороги, приложение
     var subTab by remember { mutableIntStateOf(0) }
     var statusBanner by remember { mutableStateOf("") }
 
@@ -84,7 +85,7 @@ fun SettingsTabScreen(d: RbTelemetry, profile: CarProfile) {
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Верхняя панель из 4 вкладок и строка уведомлений под ней
+        // Верхняя панель из 5 вкладок и строка уведомлений под ней
         Row(
             Modifier
                 .fillMaxWidth()
@@ -99,6 +100,7 @@ fun SettingsTabScreen(d: RbTelemetry, profile: CarProfile) {
             SettingsOutlineBtn("ОФОРМЛЕНИЕ И ЗВУК", subTab == 1, accentColor, Modifier.weight(1.15f)) { subTab = 1 }
             SettingsOutlineBtn("НАВИГАЦИЯ", subTab == 2, accentColor, Modifier.weight(0.95f)) { subTab = 2 }
             SettingsOutlineBtn("СИГНАЛЫ И ПОРОГИ", subTab == 3, accentColor, Modifier.weight(1.1f)) { subTab = 3 }
+            SettingsOutlineBtn("ПРИЛОЖЕНИЕ", subTab == 4, accentColor, Modifier.weight(1.0f)) { subTab = 4 }
         }
 
         if (statusBanner.isNotEmpty()) {
@@ -154,7 +156,7 @@ fun SettingsTabScreen(d: RbTelemetry, profile: CarProfile) {
                     hiddenTabs = hiddenTabs
                 )
             }
-            else -> {
+            3 -> {
                 SettingsVoiceTab(
                     ctx = ctx,
                     profile = profile,
@@ -165,6 +167,15 @@ fun SettingsTabScreen(d: RbTelemetry, profile: CarProfile) {
                     warnOil = warnOil,
                     warnKnock = warnKnock,
                     onSpeakPreview = { speakPreview(it) },
+                    onStatusBanner = { statusBanner = it }
+                )
+            }
+            else -> {
+                SettingsAppTab(
+                    ctx = ctx,
+                    d = d,
+                    accentColor = accentColor,
+                    panelBorderColor = panelBorderColor,
                     onStatusBanner = { statusBanner = it }
                 )
             }

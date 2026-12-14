@@ -313,10 +313,10 @@ fun SensorsGridScreen(d: RbTelemetry, profile: CarProfile) {
         ),
         SensorRowSpec(
             "Скорость (VSS)",
-            if (online) "${d.speedKmh} км/ч" else "0 км/ч",
+            if (online) "${d.speedKmh} км/ч" + (if (d.speedIsGps) " (GPS)" else "") else "0 км/ч",
             false,
-            "По датчику скорости КПП",
-            "Текущая скорость движения автомобиля, передаваемая спидометром в ЭБУ."
+            "Приоритет: спутники GPS, резерв — спидометр",
+            "Скорость берётся со спутников (точнее спидометра). При потере GPS автоматически переключается на датчик скорости автомобиля (VSS ЭБУ)."
         ),
         SensorRowSpec(
             "Наддув (Boost)",

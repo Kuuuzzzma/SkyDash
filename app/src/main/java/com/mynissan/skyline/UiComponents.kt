@@ -188,20 +188,27 @@ fun NismoDial(
     }
 }
 
+// ---------------- Стартовое меню выбора автомобиля ----------------
+// Группы: Skyline, Laurel, Silvia, Cedric, Gloria (и родственная Stagea).
+// Нажатие на группу открывает список моделей группы; у каждой модели —
+// свои штатные моторы и коробки (со свапами в стартовом списке моторов).
 @Composable
 fun WelcomeSetupScreen(initial: CarProfile) {
     val ctx = LocalContext.current
     val accent = rememberAppAccentColor()
-    var chassis by remember { mutableStateOf(initial.chassis) }
+    val borderColor = rememberAppBorderColor()
+
+    var selGroup by remember { mutableStateOf(CarProfileStore.groups().first()) }
+    var selModel by remember { mutableStateOf(initial.modelName.ifBlank { "" }) }
+    var selChassis by remember { mutableStateOf(initial.chassis) }
     var year by remember { mutableIntStateOf(initial.year) }
-    var engine by remember { mutableStateOf(initial.engine) }
-    var gearbox by remember { mutableStateOf(initial.gearbox) }
+    var selEngine by remember { mutableStateOf(initial.engine) }
+    var selGearbox by remember { mutableStateOf(initial.gearbox) }
     var hasOilCooler by remember { mutableStateOf(initial.hasOilCooler) }
 
-    val chassisList = listOf("R32", "R33", "R34", "Stagea / Laurel (Свап)")
-    val yearsList = (1989..2002).toList()
-    val enginesList = listOf("RB20E", "RB20DE", "RB20DET", "RB25DE", "RB25DET", "RB25DET NEO", "RB26DETT", "RB30E")
-    val gearboxesList = listOf("МКПП (5/6-ст)", "АКПП (RE4R01A / RE4R03A)")
+    val spec = CarProfileStore.specFor(selModel)
+    val enginesList = spec?.engines ?: CarProfileStore.carCatalog.map { it.engines }.flatten().distinct()
+    val gearboxesList = spec?.gearboxes ?: listOf("МКПП (5/6-ст)", "АКПП (RE4R01A / RE4R03A)")
 
     Column(
         Modifier
@@ -216,11 +223,11 @@ fun WelcomeSetupScreen(initial: CarProfile) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFF161B26))
-                .border(1.dp, rememberAppBorderColor(), RoundedCornerShape(12.dp))
+                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("NISMO", color = accent, fontWeight = FontWeight.Black, fontSize = 22.sp, letterSpacing = 2.sp, maxLines = 1, softWrap = false)
+            Text("SKYDASH", color = accent, fontWeight = FontWeight.Black, fontSize = 22.sp, letterSpacing = 2.sp, maxLines = 1, softWrap = false)
             Spacer(Modifier.width(10.dp))
             Text(
                 "ПРОФИЛЬ АВТОМОБИЛЯ",
@@ -234,49 +241,126 @@ fun WelcomeSetupScreen(initial: CarProfile) {
             )
             Spacer(Modifier.width(8.dp))
             NismoButton("СОХРАНИТЬ И ЗАПУСТИТЬ →", accent) {
+                val finalEngine = if (enginesList.contains(selEngine)) selEngine else enginesList.firstOrNull() ?: selEngine
+                val finalGearbox = if (gearboxesList.contains(selGearbox)) selGearbox else gearboxesList.firstOrNull() ?: selGearbox
                 CarProfileStore.save(
                     ctx,
                     CarProfile(
                         configured = true,
-                        chassis = chassis,
+                        chassis = selChassis,
+                        modelGroup = selGroup,
+                        modelName = selModel,
                         year = year,
-                        engine = engine,
-                        gearbox = gearbox,
+                        engine = finalEngine,
+                        gearbox = finalGearbox,
                         hasOilCooler = hasOilCooler
                     )
                 )
             }
         }
 
-        SetupSection("1. НОМЕР КУЗОВА") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                chassisList.forEach { item ->
-                    SetupChip(item, chassis == item) { chassis = item }
+        // 1. Группа моделей
+        SetupSection("1. МАРКА / СЕРИЯ (НАЖМИТЕ ДЛЯ ВЫБОРА МОДЕЛИ)") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CarProfileStore.groups().forEach { g ->
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selGroup == g) accent else Color(0xFF0F172A))
+                            .border(1.dp, if (selGroup == g) accent else Color(0xFF334155), RoundedCornerShape(8.dp))
+                            .clickable {
+                                selGroup = g
+                                val first = CarProfileStore.modelsOf(g).firstOrNull()
+                                if (first != null && CarProfileStore.modelsOf(g).none { it.model == selModel }) {
+                                    selModel = first.model
+                                    selChassis = first.chassis
+                                    selEngine = first.engines.first()
+                                    selGearbox = first.gearboxes.first()
+                                    year = first.yearTo
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(g, color = Color.White, fontWeight = if (selGroup == g) FontWeight.Bold else FontWeight.Medium, fontSize = 13.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
 
-        SetupSection("2. ГОД ВЫПУСКА") {
+        // 2. Модели выбранной группы
+        SetupSection("2. МОДЕЛЬ (${selGroup.uppercase()})") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                CarProfileStore.modelsOf(selGroup).forEach { m ->
+                    val selected = selModel == m.model
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) accent.copy(alpha = 0.25f) else Color(0xFF0F172A))
+                            .border(1.dp, if (selected) accent else Color(0xFF334155), RoundedCornerShape(8.dp))
+                            .clickable {
+                                selModel = m.model
+                                selChassis = m.chassis
+                                selEngine = m.engines.first()
+                                selGearbox = m.gearboxes.first()
+                                year = m.yearTo
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(m.model, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                                Text(
+                                    "${m.chassis} • ${m.yearFrom}–${m.yearTo} • ${m.engines.size} моторов",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            if (selected) {
+                                Text("✓", color = accent, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Год выпуска
+        SetupSection("3. ГОД ВЫПУСКА") {
+            val yearsRange = spec?.let { (it.yearFrom..it.yearTo).toList() } ?: (1989..2026).toList()
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(yearsList) { y ->
+                items(yearsRange) { y ->
                     SetupChip(y.toString(), year == y) { year = y }
                 }
             }
         }
-        SetupSection("3. УСТАНОВЛЕННЫЙ ДВИГАТЕЛЬ (С УЧЁТОМ СВАПОВ)") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(enginesList) { eng ->
-                    SetupChip(eng, engine == eng) { engine = eng }
+
+        // 4. Мотор (штатные для модели)
+        SetupSection("4. ДВИГАТЕЛЬ (ШТАТНЫЕ ДЛЯ МОДЕЛИ)") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                enginesList.forEach { eng ->
+                    SetupChip(eng, selEngine == eng) { selEngine = eng }
                 }
             }
         }
-        SetupSection("4. КОРОБКА ПЕРЕДАЧ И ОХЛАЖДЕНИЕ МАСЛА") {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+        // 5. Коробка (штатные для модели)
+        SetupSection("5. КОРОБКА ПЕРЕДАЧ") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 gearboxesList.forEach { gb ->
-                    SetupChip(gb, gearbox == gb) { gearbox = gb }
+                    SetupChip(gb, selGearbox == gb) { selGearbox = gb }
                 }
-                Spacer(Modifier.weight(1f))
-                Text("Внешний маслокулер:", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            }
+        }
+
+        // 6. Маслокулер
+        SetupSection("6. ОХЛАЖДЕНИЕ МАСЛА") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Внешний маслокулер:", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 Switch(
                     checked = hasOilCooler,
                     onCheckedChange = { hasOilCooler = it },
@@ -286,6 +370,7 @@ fun WelcomeSetupScreen(initial: CarProfile) {
         }
     }
 }
+
 @Composable
 private fun SetupSection(title: String, content: @Composable () -> Unit) {
     Column(
@@ -301,6 +386,7 @@ private fun SetupSection(title: String, content: @Composable () -> Unit) {
         content()
     }
 }
+
 @Composable
 private fun SetupChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val accent = rememberAppAccentColor()

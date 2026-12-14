@@ -6,4 +6,6 @@
     <files-path name="internal_logs" path="." />
     <cache-path name="cache" path="." />
     <external-path name="external" path="." />
+    <!-- Скачанные APK обновлений (updates/) -->
+    <external-files-path name="updates_apk" path="updates/" />
 </paths>

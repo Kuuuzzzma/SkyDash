@@ -1,11 +1,24 @@
 package com.mynissan.skyline
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -312,23 +325,26 @@ fun rememberAppBorderColor(): Color {
 
 data class CarProfile(
     val configured: Boolean = false,
-    val chassis: String = "R33",
-    val year: Int = 1995,
-    val engine: String = "RB25DET",
+    val chassis: String = "R32",
+    val modelGroup: String = "Skyline",
+    val modelName: String = "",
+    val year: Int = 1989,
+    val engine: String = "RB20DET",
     val gearbox: String = "МКПП (5/6-ст)",
     val hasOilCooler: Boolean = false,
-    val hasHicas: Boolean = true,
+    val hasRearHicas: Boolean = false,
     val hasAbs: Boolean = true,
     val hasAttesa: Boolean = false,
     val autoLogOnConnect: Boolean = false,
     val voiceAlertsEnabled: Boolean = true,
 ) {
+    val hasHicas: Boolean get() = hasRearHicas
     val isManual: Boolean get() = gearbox.startsWith("МКПП")
     val isNeo: Boolean get() = engine.contains("NEO")
-    val shortTitle: String get() = "$chassis • $engine"
-    val redlineRpm: Float get() = when (engine) {
-        "RB26DETT" -> 8000f
-        "RB20DET", "RB25DET NEO" -> 7500f
+    val shortTitle: String get() = if (modelName.isNotBlank()) modelName else "$chassis • $engine"
+    val redlineRpm: Float get() = when {
+        engine.contains("RB26DETT") -> 8000f
+        engine.contains("RB20DET") || engine.contains("NEO") -> 7500f
         else -> 7000f
     }
 }
@@ -336,16 +352,94 @@ data class CarProfile(
 object CarProfileStore {
     val profile = MutableStateFlow(CarProfile())
 
+    // ---------------- Каталог автомобилей ----------------
+    // Названия групп и моделей показываются в стартовом меню выбора.
+    // chassis — техническое имя кузова, попадает в CSV-логи и логику
+    // автоопроса климата (0xDC доступен только на R34).
+    // engines/gearboxes — моторы и коробки, которые штатно ставились на модель.
+    data class CarModelSpec(
+        val group: String,
+        val model: String,
+        val chassis: String,
+        val yearFrom: Int,
+        val yearTo: Int,
+        val engines: List<String>,
+        val gearboxes: List<String>
+    )
+
+    val carCatalog: List<CarModelSpec> = listOf(
+        // -------- Skyline --------
+        CarModelSpec("Skyline", "Skyline R32 (GTS/GTS-t)", "R32", 1989, 1994,
+            listOf("RB20E", "RB20DE", "RB20DET", "RB25DE", "RB25DET", "RB26DETT"),
+            listOf("МКПП (5-ст)", "МКПП (6-ст Getrag)", "АКПП (RE4R01A)")),
+        CarModelSpec("Skyline", "Skyline R33 (GTS/GTS-t/GTR)", "R33", 1993, 1998,
+            listOf("RB20E", "RB20DE", "RB20DET", "RB25DE", "RB25DET", "RB25DET NEO", "RB26DETT"),
+            listOf("МКПП (5-ст)", "МКПП (6-ст Getrag)", "АКПП (RE4R01A)")),
+        CarModelSpec("Skyline", "Skyline R34 (25GT/GT-T/GTR)", "R34", 1998, 2002,
+            listOf("RB20DE", "RB25DE", "RB25DET", "RB25DET NEO", "RB26DETT"),
+            listOf("МКПП (5-ст)", "МКПП (6-ст Getrag)", "АКПП (RE4R01A)")),
+        CarModelSpec("Skyline", "Skyline R35 (экспорт/свап)", "R35", 2007, 2026,
+            listOf("VR38DETT"),
+            listOf("АКПП (GR6-R35 двойное сцепление)")),
+        // -------- Laurel --------
+        CarModelSpec("Laurel", "Laurel C33", "C33", 1989, 1993,
+            listOf("RB20E", "RB20DE", "RB20DET", "RB25DE", "RB25DET"),
+            listOf("МКПП (5-ст)", "АКПП (RE4R01A)")),
+        CarModelSpec("Laurel", "Laurel C34", "C34", 1994, 1997,
+            listOf("RB20E", "RB20DE", "RB20DET", "RB25DE", "RB25DET"),
+            listOf("МКПП (5-ст)", "АКПП (RE4R01A)")),
+        CarModelSpec("Laurel", "Laurel C35", "C35", 1997, 2002,
+            listOf("RB20DE", "RB25DE", "RB25DET", "RB25DET NEO"),
+            listOf("МКПП (5-ст)", "АКПП (RE4R01A)")),
+        // -------- Silvia --------
+        CarModelSpec("Silvia", "Silvia S13", "S13", 1988, 1994,
+            listOf("CA18DE", "CA18DET", "SR20DE", "SR20DET"),
+            listOf("МКПП (5-ст)", "АКПП (RE4F02A / RL4F03A)")),
+        CarModelSpec("Silvia", "Silvia S14", "S14", 1993, 1998,
+            listOf("SR20DE", "SR20DET"),
+            listOf("МКПП (5-ст)", "АКПП (RL4F03A)")),
+        CarModelSpec("Silvia", "Silvia S15", "S15", 1999, 2002,
+            listOf("SR20DE", "SR20DET"),
+            listOf("МКПП (5-ст)", "МКПП (6-ст)", "АКПП (RL4F03A)")),
+        // -------- Cedric / Gloria --------
+        CarModelSpec("Cedric", "Cedric Y33", "Y33", 1997, 1999,
+            listOf("VQ20DE", "VQ25DE", "VQ30DE", "RB20E", "RB25DE", "RB25DET"),
+            listOf("АКПП (RE4F04A)", "АКПП (RE4R01A)")),
+        CarModelSpec("Cedric", "Cedric Y34", "Y34", 1999, 2004,
+            listOf("VQ25DE", "VQ30DE", "VQ25DD (NEO Di)"),
+            listOf("АКПП (RE4F04B)")),
+        CarModelSpec("Gloria", "Gloria Y33", "Y33", 1997, 1999,
+            listOf("VQ20DE", "VQ25DE", "VQ30DE", "RB20E", "RB25DE", "RB25DET"),
+            listOf("АКПП (RE4F04A)", "АКПП (RE4R01A)")),
+        CarModelSpec("Gloria", "Gloria Y34", "Y34", 1999, 2004,
+            listOf("VQ25DE", "VQ30DE", "VQ25DD (NEO Di)"),
+            listOf("АКПП (RE4F04B)")),
+        // -------- Stagea (родственная Skyline платформа WC34) --------
+        CarModelSpec("Stagea", "Stagea WC34", "WC34", 1996, 2001,
+            listOf("RB20E", "RB25DE", "RB25DET", "RB25DET NEO", "RB26DETT (Autech 260RS)"),
+            listOf("МКПП (5-ст)", "АКПП (RE4R01A)")),
+        CarModelSpec("Stagea", "Stagea M35", "M35", 2001, 2007,
+            listOf("RB25DET NEO", "VQ25DD (NEO Di)"),
+            listOf("АКПП (RE4F04B)"))
+    )
+
+    fun modelsOf(group: String): List<CarModelSpec> = carCatalog.filter { it.group == group }
+    fun groups(): List<String> = carCatalog.map { it.group }.distinct()
+
+    fun specFor(modelName: String): CarModelSpec? = carCatalog.firstOrNull { it.model == modelName }
+
     fun load(ctx: Context) {
         val prefs = ctx.getSharedPreferences("nismo_car_profile", Context.MODE_PRIVATE)
         val loaded = CarProfile(
             configured = prefs.getBoolean("configured", false),
-            chassis = prefs.getString("chassis", "R33") ?: "R33",
-            year = prefs.getInt("year", 1995),
-            engine = prefs.getString("engine", "RB25DET") ?: "RB25DET",
+            chassis = prefs.getString("chassis", "R32") ?: "R32",
+            modelGroup = prefs.getString("modelGroup", "Skyline") ?: "Skyline",
+            modelName = prefs.getString("modelName", "") ?: "",
+            year = prefs.getInt("year", 1989),
+            engine = prefs.getString("engine", "RB20DET") ?: "RB20DET",
             gearbox = prefs.getString("gearbox", "МКПП (5/6-ст)") ?: "МКПП (5/6-ст)",
             hasOilCooler = prefs.getBoolean("hasOilCooler", false),
-            hasHicas = prefs.getBoolean("hasHicas", true),
+            hasRearHicas = prefs.getBoolean("hasHicas", false),
             hasAbs = prefs.getBoolean("hasAbs", true),
             hasAttesa = prefs.getBoolean("hasAttesa", false),
             autoLogOnConnect = prefs.getBoolean("autoLogOnConnect", false),
@@ -360,11 +454,13 @@ object CarProfileStore {
         ctx.getSharedPreferences("nismo_car_profile", Context.MODE_PRIVATE).edit()
             .putBoolean("configured", true)
             .putString("chassis", finalProfile.chassis)
+            .putString("modelGroup", finalProfile.modelGroup)
+            .putString("modelName", finalProfile.modelName)
             .putInt("year", finalProfile.year)
             .putString("engine", finalProfile.engine)
             .putString("gearbox", finalProfile.gearbox)
             .putBoolean("hasOilCooler", finalProfile.hasOilCooler)
-            .putBoolean("hasHicas", finalProfile.hasHicas)
+            .putBoolean("hasHicas", finalProfile.hasRearHicas)
             .putBoolean("hasAbs", finalProfile.hasAbs)
             .putBoolean("hasAttesa", finalProfile.hasAttesa)
             .putBoolean("autoLogOnConnect", finalProfile.autoLogOnConnect)
@@ -375,7 +471,7 @@ object CarProfileStore {
     }
 
     fun setOilCooler(ctx: Context, enabled: Boolean) = save(ctx, profile.value.copy(hasOilCooler = enabled))
-    fun setHasHicas(ctx: Context, enabled: Boolean) = save(ctx, profile.value.copy(hasHicas = enabled))
+    fun setHasHicas(ctx: Context, enabled: Boolean) = save(ctx, profile.value.copy(hasRearHicas = enabled))
     fun setHasAbs(ctx: Context, enabled: Boolean) = save(ctx, profile.value.copy(hasAbs = enabled))
     fun setHasAttesa(ctx: Context, enabled: Boolean) = save(ctx, profile.value.copy(hasAttesa = enabled))
     fun setAutoLogOnConnect(ctx: Context, enabled: Boolean) = save(ctx, profile.value.copy(autoLogOnConnect = enabled))
@@ -387,6 +483,168 @@ object CarProfileStore {
             ConsultManager.selectedMaf.value = MafType.RB26_TWIN
         } else if (ConsultManager.selectedMaf.value == MafType.RB26_TWIN) {
             ConsultManager.selectedMaf.value = MafType.STOCK_RB
+        }
+    }
+}
+
+// Настройки приложения: фоновая работа, автозапуск и проверка обновлений.
+object AppSettingsStore {
+    // Левый столбец подменю «Приложение»
+    val runInBackground = MutableStateFlow(false)   // работать в фоне
+    val startOnIgnition = MutableStateFlow(false)   // включение при запуске (фоново, без открытия окна)
+    val openOnIgnition = MutableStateFlow(false)    // открывать приложение при запуске
+
+    // Правый столбец: обновления
+    val updateStatus = MutableStateFlow("")          // текст статуса проверки
+    val updateAvailable = MutableStateFlow(false)
+    val latestVersion = MutableStateFlow("")
+    val updateUrl = MutableStateFlow("")
+    val checkingUpdate = MutableStateFlow(false)
+
+    private const val PREFS = "nismo_app_settings"
+
+    fun load(ctx: Context) {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        runInBackground.value = p.getBoolean("runInBackground", false)
+        startOnIgnition.value = p.getBoolean("startOnIgnition", false)
+        openOnIgnition.value = p.getBoolean("openOnIgnition", false)
+    }
+
+    fun setRunInBackground(ctx: Context, v: Boolean) {
+        runInBackground.value = v
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("runInBackground", v).apply()
+    }
+
+    fun setStartOnIgnition(ctx: Context, v: Boolean) {
+        startOnIgnition.value = v
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("startOnIgnition", v).apply()
+        if (v && openOnIgnition.value) {
+            // Взаимоисключающие режимы: авто-открытие отключаем
+            openOnIgnition.value = false
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("openOnIgnition", false).apply()
+        }
+    }
+
+    fun setOpenOnIgnition(ctx: Context, v: Boolean) {
+        openOnIgnition.value = v
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("openOnIgnition", v).apply()
+        if (v && startOnIgnition.value) {
+            startOnIgnition.value = false
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("startOnIgnition", false).apply()
+        }
+    }
+
+    // Проверка релизов GitHub: https://github.com/Kuuuzzzma/SkyDash/releases
+    const val RELEASES_URL = "https://github.com/Kuuuzzzma/SkyDash/releases"
+    private const val LATEST_API = "https://api.github.com/repos/Kuuuzzzma/SkyDash/releases/latest"
+
+    fun currentVersionName(ctx: Context): String = runCatching {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+    }.getOrDefault("")
+
+    fun checkForUpdate(ctx: Context) {
+        if (checkingUpdate.value) return
+        checkingUpdate.value = true
+        updateStatus.value = "Проверка обновлений..."
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val conn = URL(LATEST_API).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", "SkyDash-App")
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val obj = JSONObject(body)
+                val tag = obj.optString("tag_name", "").trim()
+                val assets = obj.optJSONArray("assets")
+                var apkUrl = ""
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i) ?: continue
+                        val name = a.optString("name", "")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = a.optString("browser_download_url", "")
+                            break
+                        }
+                    }
+                }
+                val current = currentVersionName(ctx).trim()
+                val latest = tag.removePrefix("v").removePrefix("V").trim()
+                val isNew = latest.isNotEmpty() && latest != current && compareVersionNames(latest, current) > 0
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    if (isNew) {
+                        latestVersion.value = latest
+                        updateUrl.value = apkUrl.ifBlank { RELEASES_URL }
+                        updateAvailable.value = true
+                        updateStatus.value = "Доступна новая версия: $latest"
+                    } else {
+                        updateAvailable.value = false
+                        updateStatus.value = "Вы используете последнюю версию"
+                    }
+                }
+            } catch (e: Exception) {
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    updateAvailable.value = false
+                    updateStatus.value = "Не удалось проверить обновления: ${e.message ?: e.toString()}"
+                }
+            } finally {
+                checkingUpdate.value = false
+            }
+        }
+    }
+
+    private fun compareVersionNames(a: String, b: String): Int {
+        fun parts(s: String) = s.split('.', '-', ' ').filter { it.isNotBlank() }.map { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+        val pa = parts(a); val pb = parts(b)
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val x = pa.getOrElse(i) { 0 }; val y = pb.getOrElse(i) { 0 }
+            if (x != y) return x - y
+        }
+        return 0
+    }
+
+    /** Скачивает APK во внешние файлы приложения и возвращает путь к нему. */
+    suspend fun downloadApk(ctx: Context, url: String, version: String): File? = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(ctx.getExternalFilesDir(null), "updates").apply { mkdirs() }
+            val out = File(dir, "SkyDash_$version.apk")
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 10000
+            conn.readTimeout = 30000
+            val input = conn.inputStream
+            val tmp = File(dir, out.name + ".part")
+            FileOutputStream(tmp).use { fos ->
+                input.use { it.copyTo(fos, 64 * 1024) }
+            }
+            if (out.exists()) out.delete()
+            tmp.renameTo(out)
+            out
+        }.getOrNull()
+    }
+
+    /** Запуск установки скачанного APK через системный установщик пакетов. */
+    fun installApk(ctx: Context, apk: File) {
+        try {
+            val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", apk)
+            } else {
+                Uri.fromFile(apk)
+            }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ctx.startActivity(intent)
+        } catch (e: Exception) {
+            // Фолбэк: открыть страницу релизов
+            runCatching {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_URL)).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                })
+            }
         }
     }
 }
@@ -491,6 +749,8 @@ data class ClimateTelemetry(
 data class RbTelemetry(
     val connected: Boolean = false,
     val demoMode: Boolean = false,
+    val connectionLabel: String = "",
+    val protocolLabel: String = "",
     val statusText: String = "Адаптер USB Consult не подключен",
     val ecuId: String = "—",
     val tcuId: String = "—",
@@ -564,6 +824,7 @@ data class RbTelemetry(
     val best0to100Sec: Float? = null,
     val last402mSec: Float? = null,
     val trapSpeed402: Int? = null,
+    val speedIsGps: Boolean = false,
 )
 data class ConsultDtc(
     val code: String,

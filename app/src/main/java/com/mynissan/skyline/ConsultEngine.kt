@@ -66,7 +66,17 @@ object VoiceAlertManager {
 object GpsSatelliteTracker {
     @Volatile var usedSatellites: Int = 0
     @Volatile var hasFix: Boolean = false
+    // Последняя спутниковая скорость, км/ч (для приоритета VSS со спутников)
+    @Volatile var gpsSpeedKmhValue: Float = 0f
     private var started = false
+    private var lastSpeedMs = 0L
+
+    /** Спутниковая скорость или null, если фиксы нет / данные устарели (>5 с). */
+    fun gpsSpeedKmh(): Int? {
+        if (!hasFix) return null
+        if (System.currentTimeMillis() - lastSpeedMs > 5000L) return null
+        return gpsSpeedKmhValue.toInt()
+    }
 
     @SuppressLint("MissingPermission")
     fun start(ctx: Context) {
@@ -80,8 +90,16 @@ object GpsSatelliteTracker {
 
         @Suppress("MissingPermission")
         runCatching {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f, object : LocationListener {
-                override fun onLocationChanged(location: Location) { hasFix = true }
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    hasFix = true
+                    if (location.hasSpeed()) {
+                        val kmh = location.speed * 3.6f
+                        // Фильтр шума: ниже ~5 км/ч считаем стоящим на месте
+                        gpsSpeedKmhValue = if (kmh < 5f) 0f else kmh
+                        lastSpeedMs = System.currentTimeMillis()
+                    }
+                }
                 @Deprecated("Deprecated in Java")
                 override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
                 override fun onProviderEnabled(provider: String) {}
@@ -161,6 +179,82 @@ object ConsultManager {
     @Volatile private var tcuSnapshot: TcuSnapshot? = null
     private var tcuPollJob: Job? = null
 
+
+    private fun dtcCode(a: Int, b: Int): String {
+        val type = when ((a shr 6) and 0x3) { 0 -> "P"; 1 -> "C"; 2 -> "B"; else -> "U" }
+        return "%s%d%X%X%X".format(type, (a shr 4) and 0x3, a and 0xF, b shr 4, b and 0xF)
+    }
+
+    private fun indexOfSeq(bytes: List<Int>, seq: IntArray): Int {
+        if (seq.isEmpty() || bytes.size < seq.size) return -1
+        for (i in 0..(bytes.size - seq.size)) {
+            var ok = true
+            for (j in seq.indices) {
+                if (bytes[i + j] != seq[j]) { ok = false; break }
+            }
+            if (ok) return i
+        }
+        return -1
+    }
+
+    private fun parseElmDtcs(bytes: List<Int>): List<ConsultDtc> {
+        // Ответ mode 03: 43 <count> <DTC hi> <DTC lo> ... (могут быть CAN-заголовки/счётчик ISO-TP).
+        val at = bytes.indexOf(0x43)
+        if (at < 0 || at + 1 >= bytes.size) return emptyList()
+        val declared = bytes[at + 1].coerceIn(0, 40)
+        var i = at + 2
+        val out = mutableListOf<ConsultDtc>()
+        while (i + 1 < bytes.size && out.size < maxOf(declared, 0)) {
+            val a = bytes[i]; val b = bytes[i + 1]
+            i += 2
+            if (a == 0 && b == 0) continue
+            val code = dtcCode(a, b)
+            out.add(ConsultDtc(code, "OBD-II: $code", "OBD-II emission related DTC", 0))
+        }
+        return out.distinctBy { it.code }
+    }
+
+    private fun parseUdsDtcs(bytes: List<Int>): List<ConsultDtc> {
+        // Ответ UDS 0x19/0x02: 59 02 <DTC1 hi> <DTC1 mid> <DTC1 failure type> <status> ...
+        val at = indexOfSeq(bytes, intArrayOf(0x59, 0x02))
+        if (at < 0) return emptyList()
+        var i = at + 2
+        val out = mutableListOf<ConsultDtc>()
+        while (i + 3 < bytes.size && out.size < 40) {
+            val a = bytes[i]; val b = bytes[i + 1]
+            i += 4 // 3 байта DTC + статус
+            if (a == 0 && b == 0) continue
+            if (a == 0xAA && b == 0xAA) continue
+            val code = dtcCode(a, b)
+            out.add(ConsultDtc(code, "Consult III DTC: $code", "Nissan Consult III (CAN/UDS) DTC", 0))
+        }
+        return out.distinctBy { it.code }
+    }
+
+    private fun parseKwpDtcs(bytes: List<Int>): List<ConsultDtc> {
+        // Ответ KWP2000 0x18: 58 <count> <DTC1 hi> <DTC1 lo> <status> ...
+        val at = bytes.indexOf(0x58)
+        if (at < 0 || at + 1 >= bytes.size) return emptyList()
+        val count = bytes[at + 1].coerceIn(0, 40)
+        var i = at + 2
+        val out = mutableListOf<ConsultDtc>()
+        while (i + 2 < bytes.size && out.size < count) {
+            val a = bytes[i]; val b = bytes[i + 1]
+            i += 3 // 2 байта DTC + статус
+            if (a == 0 && b == 0) continue
+            val code = dtcCode(a, b)
+            out.add(ConsultDtc(code, "Consult II DTC: $code", "Nissan Consult II (DDL2/KWP) DTC", 0))
+        }
+        return out.distinctBy { it.code }
+    }
+
+    private fun elmConfirm(resp: String): Boolean {
+        val up = resp.uppercase()
+        if (up.isBlank()) return false
+        if (up.contains("?") || up.contains("ERROR") || up.contains("NO DATA")) return false
+        return up.contains("44") || up.contains("54") || up.contains("OK")
+    }
+
     private data class TcuSnapshot(
         val gear: Int? = null,
         val range: String = "—",
@@ -185,6 +279,9 @@ object ConsultManager {
             context = context,
             isDemoProvider = { isDemo },
             onDemoTick = { runDemoCycle() },
+            onStatus = { msg ->
+                telemetry.value = telemetry.value.copy(statusText = msg)
+            },
             onDisconnected = { statusMsg ->
                 if (autoLogStartedForSession && isLogging.value) {
                     ConsultCsvLogger.stop()
@@ -232,62 +329,24 @@ object ConsultManager {
                 decodeAndPublishFrame(ecuPart, tcuPart, regs, frame)
             }
         )
-        // Фоновый опрос блока АКПП (TCU 0xEA) для вкладки «АКПП»: раз в секунду
-        // запрашиваем 6 регистров TCU и обновляем gear/atfC/turbineRpm/lockUp/linePressure.
-        startTcuPoller()
+        // NOTE: фоновый циклический опрос TCU 0xEA удалён намеренно.
+        // Любой параллельный опрос второго блока поверх активного потока ЭБУ
+        // приводит к конфликту на шине Consult I (FF FF EF / FF FF EA) и к
+        // ошибкам USB (Queueing request failed / Could not claim interface).
+        // Весь доступ к шине теперь идёт строго через один owner-цикл
+        // ConsultTransport, а данные АКПП запрашиваются только в сервисных
+        // командах (DTC/логи), не во время основного потока.
     }
 
+    @Suppress("unused")
     private fun startTcuPoller() {
+        // Отключено: см. комментарий в start().
         tcuPollJob?.cancel()
+        tcuPollJob = null
         tcuSnapshot = null
-        tcuPollJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            while (isActive) {
-                delay(1000L)
-                if (isDemo) { tcuSnapshot = null; continue }
-                if (!telemetry.value.connected) { tcuSnapshot = null; continue }
-                val prof = CarProfileStore.profile.value
-                if (prof.isManual) { tcuSnapshot = null; continue }
-                // Для R32/R33 аналоговый TCU может не отвечать по Consult — всё равно пробуем.
-                val snap = pollTcuOnce()
-                if (snap != null) tcuSnapshot = snap
-            }
-        }
     }
 
-    private suspend fun pollTcuOnce(): TcuSnapshot? {
-        // Регистры TCU 0xEA (RE4R01A/03A, Nissan Consult I):
-        // 0x00,0x01 — TPS (16-bit)  | 0x04 — turbine/output rpm | 0x05 — gear+range
-        // 0x06 — ATF temp           | 0x07 — battery            | 0x0B — line pressure %
-        // 0x0C — lock-up duty %
-        val tcuRegs = intArrayOf(0x00, 0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C)
-        return ConsultTransport.executeServiceCommand { port ->
-            if (ConsultTransport.initTarget(port, 0xEA) == null) return@executeServiceCommand null
-            ConsultTransport.startStream(port, tcuRegs, logPacket = false)
-            val f = ConsultTransport.readLatestFrame(tcuRegs.size, 700, logTimeout = false)
-            ConsultTransport.stopStream(port)
-            if (f == null || f.size < tcuRegs.size) return@executeServiceCommand null
-            fun u8(i: Int) = f[i].toInt() and 0xFF
-            val turbine = (u8(2) * 25)               // 0x04: турбина/выход, ~25 об/мин на ед.
-            val gr = u8(3)                            // 0x05: gear+range
-            val gearNum = when (gr and 0x07) { 1->1; 2->2; 3->3; 4->4; 5->5; else -> null }
-            val rangeStr = when (gr shr 4) {
-                0x01 -> "P"; 0x02 -> "R"; 0x03 -> "N"; 0x04 -> "D"; 0x05 -> "2"; 0x06 -> "1"
-                else -> if (gearNum != null) "D" else "—"
-            }
-            val atfRaw = u8(4)                        // 0x06: ATF temp, offset ~ -50
-            val atfC = (atfRaw - 50).coerceIn(-40, 150)
-            val linePct = (u8(6) * 0.392f).coerceIn(0f, 100f)   // 0x0B: 0..255 → 0..100%
-            val lockPct = (u8(7) * 0.392f).coerceIn(0f, 100f)   // 0x0C: lock-up duty
-            TcuSnapshot(
-                gear = gearNum,
-                range = rangeStr,
-                atfC = atfC,
-                turbineRpm = if (turbine > 0) turbine else null,
-                lockUpPct = lockPct,
-                linePressurePct = linePct
-            )
-        }
-    }
+        private suspend fun pollTcuOnceLegacyRemoved(): TcuSnapshot? = null
 
     fun resetPeaks() {
         peakRpm = 0; peakCoolantC = 0; peakOilC = 0; peakEgtC = 0; peakMafVolts = 0f; peakBoostBar = null
@@ -338,7 +397,13 @@ object ConsultManager {
             ambientFallbackC = coolant
         }
         val o2V = u8(5) * 0.01f
-        val speed = u8(6) * 2
+        // Скорость (VSS): приоритет — спутниковая навигация (точнее и не зависит
+        // от датчика скорости КПП/спидометра). Если GPS-фикса нет (спутников
+        // недостаточно), откатываемся на показания спидометра автомобиля (VSS ЭБУ).
+        val gpsSpeed = GpsSatelliteTracker.gpsSpeedKmh()
+        val vssCar = u8(6) * 2
+        val speed = gpsSpeed ?: vssCar
+        val speedSourceIsGps = gpsSpeed != null
         processDragTimers(speed, System.currentTimeMillis())
         val batt = u8(7) * 0.08f
         val tpsV = u8(8) * 0.02f
@@ -385,7 +450,10 @@ object ConsultManager {
         val snap = RbTelemetry(
             connected = true,
             demoMode = false,
-            statusText = "Подключено • ЭБУ " + ecuPart,
+            connectionLabel = if (ConsultTransport.activeProtocolLabel().startsWith("BT")) "Bluetooth" else "USB",
+            protocolLabel = ConsultTransport.activeProtocolLabel(),
+            statusText = "Подключено • " + ConsultTransport.activeProtocolLabel().ifBlank { "ЭБУ $ecuPart" } +
+                if (speedSourceIsGps) " • VSS: GPS" else "",
             ecuId = ecuPart,
             tcuId = tcuPart ?: "—",
             tcuStatus = tcuName,
@@ -458,6 +526,7 @@ object ConsultManager {
             best0to100Sec = best0to100,
             last402mSec = last402,
             trapSpeed402 = trap402,
+            speedIsGps = speedSourceIsGps,
         )
         telemetry.value = snap
         ConsultCsvLogger.recordRow(snap)
@@ -569,8 +638,9 @@ object ConsultManager {
             return@withContext
         }
 
-        val savedFile = ConsultTransport.executeServiceCommand { port ->
-            val ecuId = ConsultTransport.initTarget(port, 0xEF) ?: return@executeServiceCommand null
+        val savedFile = ConsultTransport.executeServiceCommand { ctx2 ->
+            if (!ctx2.isConsult1()) return@executeServiceCommand null
+            val ecuId = ConsultTransport.svcConsult1InitTarget(ctx2, 0xEF) ?: return@executeServiceCommand null
             val out = ByteArrayOutputStream(32768)
             val startAddr = 0x8000
             val endAddr = 0xFFFF
@@ -582,7 +652,7 @@ object ConsultManager {
                 val hi = (addr shr 8) and 0xFF
                 val lo = addr and 0xFF
                 val req = byteArrayOf(0xC9.toByte(), hi.toByte(), lo.toByte(), 0xF0.toByte())
-                val resp = ConsultTransport.sendRawAndRead(port, req, 45L)
+                val resp = ConsultTransport.svcConsult1SendRawAndRead(ctx2, req, 45L)
                 val hdr = resp.indexOfFirst { it == 0xFF.toByte() }
                 if (hdr >= 0 && resp.size >= hdr + 4) {
                     val len = (resp[hdr + 1].toInt() and 0xFF).coerceAtMost(resp.size - hdr - 2)
@@ -602,7 +672,7 @@ object ConsultManager {
                     activeTests.value = activeTests.value.copy(romDumpProgressPct = pct, romDumpStatus = "Чтение прошивки $ecuId: $pct% (${out.size()} байт)...")
                 }
             }
-            ConsultTransport.stopStream(port)
+            ConsultTransport.svcConsult1Stop(ctx2)
             if (out.size() < 256) null else ConsultCsvLogger.saveRomDumpToFile(ctx, ecuId, out.toByteArray())
         }
 
@@ -630,8 +700,12 @@ object ConsultManager {
                 }
                 return@launch
             }
-            ConsultTransport.executeServiceCommand { port ->
-                val hicasId = ConsultTransport.initTarget(port, 0xE4)
+            ConsultTransport.executeServiceCommand { ctx2 ->
+                if (!ctx2.isConsult1()) {
+                    activeTests.value = activeTests.value.copy(hicasDirection = 0, hicasStatus = "HICAS доступен только по Consult I")
+                    return@executeServiceCommand
+                }
+                val hicasId = ConsultTransport.svcConsult1InitTarget(ctx2, 0xE4)
                 if (hicasId == null) {
                     activeTests.value = activeTests.value.copy(hicasDirection = 0, hicasStatus = "Блок HICAS (0xE4) не отвечает")
                 } else {
@@ -640,10 +714,10 @@ object ConsultManager {
                         1 -> 0x02
                         else -> 0x00
                     }
-                    ConsultTransport.sendRawAndRead(port, byteArrayOf(0x0A.toByte(), 0x81.toByte(), dirByte.toByte(), 0xF0.toByte()), 250)
+                    ConsultTransport.svcConsult1SendRawAndRead(ctx2, byteArrayOf(0x0A.toByte(), 0x81.toByte(), dirByte.toByte(), 0xF0.toByte()), 250)
                     if (direction != 0) {
                         Thread.sleep(2800L)
-                        ConsultTransport.sendRawAndRead(port, byteArrayOf(0x0A.toByte(), 0x81.toByte(), 0x00.toByte(), 0xF0.toByte()), 200)
+                        ConsultTransport.svcConsult1SendRawAndRead(ctx2, byteArrayOf(0x0A.toByte(), 0x81.toByte(), 0x00.toByte(), 0xF0.toByte()), 200)
                         activeTests.value = activeTests.value.copy(hicasDirection = 0, hicasStatus = "Рейка HICAS ($hicasId): возвращена в центр")
                     } else {
                         activeTests.value = activeTests.value.copy(hicasDirection = 0, hicasStatus = "Рейка HICAS ($hicasId): в центре")
@@ -677,15 +751,16 @@ object ConsultManager {
             }
             return@withContext
         }
-        val res = ConsultTransport.executeServiceCommand { port ->
-            val acId = ConsultTransport.initTarget(port, 0xDC)
+        val res = ConsultTransport.executeServiceCommand { ctx2 ->
+            if (!ctx2.isConsult1()) return@executeServiceCommand ClimateTelemetry(probed = true, supportedByConsult = false, statusMessage = "Климат 0xDC доступен только по Consult I")
+            val acId = ConsultTransport.svcConsult1InitTarget(ctx2, 0xDC)
             if (acId == null) {
                 ClimateTelemetry(probed = true, supportedByConsult = false, statusMessage = "Блок климат-контроля (0xDC) не отвечает. Используйте самодиагностику ниже.")
             } else {
                 val acRegs = intArrayOf(0x00, 0x01, 0x02, 0x03, 0x04, 0x05)
-                ConsultTransport.startStream(port, acRegs, logPacket = true)
-                val f = ConsultTransport.readLatestFrame(acRegs.size, 750, logTimeout = true)
-                ConsultTransport.stopStream(port)
+                ConsultTransport.svcConsult1StartStream(ctx2, acRegs, log = true)
+                val f = ConsultTransport.svcConsult1ReadFrame(ctx2, acRegs.size, 750, logTimeout = true)
+                ConsultTransport.svcConsult1Stop(ctx2)
                 if (f != null) {
                     fun u8(i: Int) = f[i].toInt() and 0xFF
                     ClimateTelemetry(
@@ -736,12 +811,13 @@ object ConsultManager {
             }
             return@withContext demoList
         }
-        val res = ConsultTransport.executeServiceCommand { port ->
-            if (ConsultTransport.initTarget(port, targetDest) == null) return@executeServiceCommand emptyList<ConsultDtc>()
-            val buf = ConsultTransport.sendRawAndRead(port, byteArrayOf(0xD1.toByte(), 0xF0.toByte()), 300)
-            ConsultTransport.stopStream(port)
+        val res = ConsultTransport.executeServiceCommand { ctx2 ->
+            if (ctx2.isConsult1()) {
+                if (ConsultTransport.svcConsult1InitTarget(ctx2, targetDest) == null) return@executeServiceCommand emptyList<ConsultDtc>()
+                val buf = ConsultTransport.svcConsult1SendRawAndRead(ctx2, byteArrayOf(0xD1.toByte(), 0xF0.toByte()), 300)
+                ConsultTransport.svcConsult1Stop(ctx2)
 
-            val start = buf.indexOfFirst { it == 0xFF.toByte() }
+                val start = buf.indexOfFirst { it == 0xFF.toByte() }
             if (start < 0 || buf.size < start + 2) return@executeServiceCommand emptyList<ConsultDtc>()
             val len = buf[start + 1].toInt() and 0xFF
             if (buf.size < start + 2 + len) return@executeServiceCommand emptyList<ConsultDtc>()
@@ -765,7 +841,34 @@ object ConsultManager {
                 }
                 idx += 2
             }
-            list.toList()
+                list.toList()
+            } else if (ctx2.isElm()) {
+                val label = ctx2.protocolLabel
+                var dtcs: List<ConsultDtc> = emptyList()
+                if (label.contains("Consult III", ignoreCase = true)) {
+                    // Consult III (CAN 500k, UDS): DTC read service 0x19/0x02.
+                    ConsultTransport.svcElmCmd(ctx2, "ATSP6", 400)
+                    ConsultTransport.svcElmCmd(ctx2, "ATSH7E0", 400)
+                    dtcs = parseUdsDtcs(ConsultTransport.svcElmBytes(ConsultTransport.svcElmCmd(ctx2, "1902FF", 1500)))
+                    if (dtcs.isEmpty()) {
+                        dtcs = parseUdsDtcs(ConsultTransport.svcElmBytes(ConsultTransport.svcElmCmd(ctx2, "190209", 1500)))
+                    }
+                } else if (label.contains("Consult II", ignoreCase = true)) {
+                    // Consult II (K-Line DDL2, KWP2000): DTC read service 0x18.
+                    ConsultTransport.svcElmCmd(ctx2, "ATSP5", 400)
+                    ConsultTransport.svcElmCmd(ctx2, "ATIIA10", 300)
+                    ConsultTransport.svcElmCmd(ctx2, "ATSH8110F1", 400)
+                    dtcs = parseKwpDtcs(ConsultTransport.svcElmBytes(ConsultTransport.svcElmCmd(ctx2, "1802FF00", 1500)))
+                }
+                if (dtcs.isEmpty()) {
+                    // Фолбэк: стандартный OBD-II mode 03.
+                    val resp = ConsultTransport.svcElmCmd(ctx2, "03", 1500)
+                    dtcs = parseElmDtcs(ConsultTransport.svcElmBytes(resp))
+                }
+                if (dtcs.isEmpty()) listOf(ConsultDtc("00", "Ошибок OBD-II не обнаружено", "No stored DTC", 0)) else dtcs
+            } else {
+                emptyList<ConsultDtc>()
+            }
         } ?: emptyList<ConsultDtc>()
 
         if (targetDest == 0xEF) {
@@ -778,11 +881,33 @@ object ConsultManager {
             if (targetDest == 0xEF) O2HealthMonitor.hasDtcO2Fault = false
             return@withContext true
         }
-        val ok = ConsultTransport.executeServiceCommand { port ->
-            if (ConsultTransport.initTarget(port, targetDest) == null) return@executeServiceCommand false
-            ConsultTransport.sendRawAndRead(port, byteArrayOf(0xC1.toByte(), 0xF0.toByte()), 250)
-            ConsultTransport.stopStream(port)
-            true
+        val ok = ConsultTransport.executeServiceCommand { ctx2 ->
+            if (ctx2.isConsult1()) {
+                if (ConsultTransport.svcConsult1InitTarget(ctx2, targetDest) == null) return@executeServiceCommand false
+                ConsultTransport.svcConsult1SendRawAndRead(ctx2, byteArrayOf(0xC1.toByte(), 0xF0.toByte()), 250)
+                ConsultTransport.svcConsult1Stop(ctx2)
+                true
+            } else if (ctx2.isElm()) {
+                val label = ctx2.protocolLabel
+                when {
+                    label.contains("Consult III", ignoreCase = true) -> {
+                        ConsultTransport.svcElmCmd(ctx2, "ATSP6", 400)
+                        ConsultTransport.svcElmCmd(ctx2, "ATSH7E0", 400)
+                        elmConfirm(ConsultTransport.svcElmCmd(ctx2, "14FFFFFF", 1500))
+                    }
+                    label.contains("Consult II", ignoreCase = true) -> {
+                        ConsultTransport.svcElmCmd(ctx2, "ATSP5", 400)
+                        ConsultTransport.svcElmCmd(ctx2, "ATIIA10", 300)
+                        ConsultTransport.svcElmCmd(ctx2, "ATSH8110F1", 400)
+                        val kwp = ConsultTransport.svcElmCmd(ctx2, "14FF00", 1500)
+                        elmConfirm(kwp) || elmConfirm(ConsultTransport.svcElmCmd(ctx2, "04", 1500))
+                    }
+                    else -> {
+                        val resp = ConsultTransport.svcElmCmd(ctx2, "04", 1500)
+                        elmConfirm(resp)
+                    }
+                }
+            } else false
         } ?: false
         if (ok && targetDest == 0xEF) O2HealthMonitor.hasDtcO2Fault = false
         ok
@@ -868,7 +993,7 @@ object ConsultManager {
             val sats = if (GpsSatelliteTracker.usedSatellites > 0) GpsSatelliteTracker.usedSatellites else 9
             val snap = RbTelemetry(
                 connected = true, demoMode = true,
-                statusText = "ДЕМО • ${prof.engine} (Consult I)",
+                statusText = "ДЕМО • ${prof.engine} (${ConsultTransport.activeProtocolLabel().ifBlank { "Consult I" }})",
                 ecuId = "28U10",
                 tcuId = if (prof.isManual) "—" else "31036-21U00",
                 tcuStatus = if (prof.isManual) "МКПП" else "АКПП RE4R03A",

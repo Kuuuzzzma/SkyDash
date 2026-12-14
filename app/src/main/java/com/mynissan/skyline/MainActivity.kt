@@ -79,6 +79,17 @@ enum class TopSensorIcon {
 }
 
 class MainActivity : ComponentActivity() {
+    private val btPermLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private fun ensureBtPermissions() {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val needed = listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
+                .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+            if (needed.isNotEmpty()) btPermLauncher.launch(needed.toTypedArray())
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -94,11 +105,25 @@ class MainActivity : ComponentActivity() {
             if (granted) GpsSatelliteTracker.start(this)
         }
 
+        ensureBtPermissions()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             gpsPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+        // Разрешение на уведомления для фонового сервиса (Android 13+)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val notifPerm = Manifest.permission.POST_NOTIFICATIONS
+            if (ContextCompat.checkSelfPermission(this, notifPerm) != PackageManager.PERMISSION_GRANTED) {
+                notifPermLauncher.launch(notifPerm)
+            }
+        }
 
+        ConnectionStore.load(this)
+        AppSettingsStore.load(this)
         ConsultManager.start(this)
+        // «Работать в фоне»: держим foreground-сервис связи активным с самого старта
+        if (AppSettingsStore.runInBackground.value) {
+            runCatching { BackgroundLinkService.start(this) }
+        }
         setContent { MyNissanApp() }
     }
 }
@@ -331,8 +356,11 @@ fun MyNissanApp() {
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("ИСТОРИЯ ПОДКЛЮЧЕНИЯ USB / ECU", fontWeight = FontWeight.Medium, fontSize = 16.sp, color = Color.White, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text("ИСТОРИЯ ПОДКЛЮЧЕНИЯ ECU", fontWeight = FontWeight.Medium, fontSize = 16.sp, color = Color.White, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Text("Статус: " + data.statusText, color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Normal, maxLines = 1, softWrap = false)
+                        if (data.protocolLabel.isNotBlank()) {
+                            Text("Канал/протокол: " + data.protocolLabel, color = Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.Normal, maxLines = 2)
+                        }
                         if (historySaveNote.isNotEmpty()) {
                             Text(historySaveNote, color = Color(0xFF4ADE80), fontSize = 11.sp, fontWeight = FontWeight.Normal)
                         }
@@ -362,6 +390,10 @@ fun MyNissanApp() {
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            NismoButton("ОТПРАВИТЬ", accentColor) {
+                                val text = ReportSender.buildLogText(ctx, data.statusText)
+                                ReportSender.sendLog(ctx, text) { note -> historySaveNote = note }
+                            }
                             NismoButton("В ФАЙЛ", Color(0xFF334155)) {
                                 val saved = ConsultManager.saveDebugLogToFile(ctx)
                                 historySaveNote = if (saved != null) "Сохранено: " + saved.name else "Ошибка сохранения"
@@ -568,6 +600,7 @@ fun MyNissanApp() {
                     }
                     Row(
                         Modifier
+                            .widthIn(max = 300.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(connBg)
                             .border(1.dp, connColor, RoundedCornerShape(6.dp))
@@ -582,11 +615,19 @@ fun MyNissanApp() {
                                 .clip(CircleShape)
                                 .background(connColor)
                         )
+                        val topLabel = when {
+                            data.demoMode -> "DEMO"
+                            data.connected && data.protocolLabel.isNotBlank() -> data.protocolLabel
+                            data.connected -> data.ecuId
+                            else -> "ECU"
+                        }
                         Text(
-                            if (data.demoMode) "DEMO" else if (data.connected) data.ecuId else "ECU",
+                            topLabel,
                             color = Color.White,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Black
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
 // Чистые часы без кнопки карандаша

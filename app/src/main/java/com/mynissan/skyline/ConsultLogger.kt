@@ -264,9 +264,15 @@ object ConsultCsvLogger {
             val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
             val file = File(dir, "Consult_SystemLog_" + stamp + ".txt")
             FileWriter(file, false).use { w ->
-                w.write("=== Nissan CarPulse System & USB Log ===\n")
-                w.write("Profile: " + CarProfileStore.profile.value.shortTitle + "\n")
-                w.write("Status: " + statusText + "\n\n")
+                val prof = CarProfileStore.profile.value
+                val tel = ConsultManager.telemetry.value
+                w.write("=== SkyDash System & USB Log ===\n")
+                w.write("Дата: " + stamp + "\n")
+                w.write("Авто: " + prof.displayTitle + " (" + prof.shortTitle + ")\n")
+                w.write("Двигатель/КПП: " + prof.engine + " / " + prof.gearbox + "\n")
+                w.write("ECU: " + (tel.ecuId.ifBlank { "не определён" }) + "\n")
+                w.write("Протокол: " + (tel.protocolLabel.ifBlank { "не определён" }) + "\n")
+                w.write("Статус: " + statusText + "\n\n")
                 w.write(ConsultDebugLog.dumpText())
                 w.write("\n")
             }
@@ -281,7 +287,9 @@ object ConsultCsvLogger {
         val prof = CarProfileStore.profile.value
         val file = File(dir, "Nissan_" + prof.chassis + "_" + prof.engine + "_" + stamp + ".csv")
         runCatching {
+            val tel = ConsultManager.telemetry.value
             logWriter = FileWriter(file, true).apply {
+                write("# Авто: " + prof.displayTitle + " | ECU: " + (tel.ecuId.ifBlank { "не определён" }) + " | Протокол: " + (tel.protocolLabel.ifBlank { "не определён" }) + "\n")
                 write("Time,RPM,Speed_kmh,Coolant_C,OilTemp_est_C,EGT_est_C,Battery_V,MAF1_V,Airflow_gs,TPS_V,TPS_pct,InjPW_ms,InjDuty_pct,Load_TP_ms,Timing_deg,Knock_Retard_deg,Knock_Active,Est_HP,Est_Torque_Nm,AAC_pct,O2_V,Boost_bar,Fuel_Lh,IdleSw,PS_Sw,VCT_Sol,ClosedLoop,Gear,Range,ATF_C,Turbine_RPM,LockUp_pct,LinePressure_pct,TCU_TPS_V,TCU_Batt_V\n")
                 flush()
             }
@@ -341,127 +349,138 @@ object ConsultCsvLogger {
 
 object ConsultCodeTables {
     val nissanEcuCodes = mapOf(
-        0x11 to ("Crank Angle Sensor (CAS)" to "Датчик положения распредвала / коленвала (CAS)"),
+        0x11 to ("Crank Angle Sensor (CAS)" to "Датчик положения коленвала / распредвала (CAS)"),
         0x12 to ("Air Flow Meter (MAF 1)" to "Расходомер воздуха (MAF 1)"),
-        0x13 to ("Coolant Temp Sensor" to "Датчик температуры ОЖ (ДТОЖ)"),
+        0x13 to ("Coolant Temp Sensor" to "Датчик температуры ОЖ (ECT)"),
         0x14 to ("Vehicle Speed Sensor" to "Датчик скорости"),
         0x15 to ("Air Flow Meter 2 (RB26)" to "Второй расходомер воздуха (MAF 2)"),
-        0x21 to ("Ignition Signal" to "Цепь зажигания (катушки / коммутатор)"),
+        0x21 to ("Ignition Signal" to "Сигнал зажигания (катушки / коммутатор)"),
         0x23 to ("Idle Switch (TPS)" to "Концевик холостого хода"),
         0x25 to ("IACV / AAC Valve" to "Клапан холостого хода (AAC)"),
-        0x33 to ("Heated O2 Sensor 1" to "Кислородный датчик 1 (лямбда)"),
+        0x33 to ("Heated O2 Sensor 1" to "Лямбда-зонд 1 (левая/правая банка)"),
         0x34 to ("Knock Sensor" to "Датчик детонации"),
-        0x41 to ("Intake Air Temp" to "Датчик температуры впуска"),
+        0x41 to ("Intake Air Temp" to "Датчик температуры воздуха на впуске"),
         0x43 to ("Throttle Position Sensor" to "Датчик положения дросселя (TPS)"),
-        0x51 to ("Injector Circuit" to "Цепь топливных форсунок"),
-        0x53 to ("Heated O2 Sensor 2" to "Второй кислородный датчик (RB26)"),
+        0x51 to ("Injector Circuit" to "Цепь управления форсунками"),
+        0x53 to ("Heated O2 Sensor 2" to "Второй лямбда-зонд (RB26)"),
         0x54 to ("A/T Control Signal" to "Нет сигнала от блока АКПП"),
-        0x55 to ("No Malfunction" to "Ошибок двигателя нет (Код 55)"),
+        0x55 to ("No Malfunction" to "Ошибок не обнаружено (код 55)")
     )
 
     val nissanTcuCodes = mapOf(
         0x01 to ("Revolution Sensor Circuit" to "Датчик оборотов выходного вала АКПП"),
-        0x02 to ("Vehicle Speed Sensor (A/T)" to "Датчик скорости приборной панели / АКПП"),
-        0x03 to ("Throttle Position Sensor Signal" to "Сигнал датчика дросселя (TPS) на АКПП"),
-        0x04 to ("Shift Solenoid Valve A" to "Соленоид переключения передач A"),
-        0x05 to ("Shift Solenoid Valve B" to "Соленоид переключения передач B"),
-        0x06 to ("Overrun Clutch Solenoid" to "Соленоид обгонной муфты (Overrun Clutch)"),
-        0x07 to ("TCC Lock-Up Solenoid" to "Соленоид блокировки гидротрансформатора"),
-        0x08 to ("ATF Temp Sensor / Voltage" to "Датчик температуры ATF или питание блока АКПП"),
-        0x09 to ("Engine Speed (RPM) Signal" to "Нет сигнала оборотов двигателя от ЭБУ"),
-        0x0A to ("Line Pressure Solenoid" to "Соленоид регулировки давления в магистрали"),
-        0x0B to ("Inhibitor Switch (Selector)" to "Датчик положения селектора АКПП"),
-        0x0C to ("Kickdown Switch Circuit" to "Цепь кнопки кикдауна (Kickdown Switch)"),
-    )
-
-    val nissanAbsCodes = mapOf(
-        0x11 to ("Front Right Wheel Sensor (Open)" to "Передний правый датчик АБС (обрыв цепи)"),
-        0x12 to ("Front Right Wheel Sensor (Short)" to "Передний правый датчик АБС (замыкание / зазор)"),
-        0x15 to ("Front Left Wheel Sensor (Open)" to "Передний левый датчик АБС (обрыв цепи)"),
-        0x16 to ("Front Left Wheel Sensor (Short)" to "Передний левый датчик АБС (замыкание / зазор)"),
-        0x21 to ("Rear Right Wheel Sensor (Open)" to "Задний правый датчик АБС (обрыв цепи)"),
-        0x22 to ("Rear Right Wheel Sensor (Short)" to "Задний правый датчик АБС (замыкание / зазор)"),
-        0x25 to ("Rear Left Wheel Sensor (Open)" to "Задний левый датчик АБС (обрыв цепи)"),
-        0x26 to ("Rear Left Wheel Sensor (Short)" to "Задний левый датчик АБС (замыкание / зазор)"),
-        0x41 to ("Front Right Actuator Solenoid" to "Клапан модулятора АБС (передний правый)"),
-        0x45 to ("Front Left Actuator Solenoid" to "Клапан модулятора АБС (передний левый)"),
-        0x51 to ("Rear Actuator Solenoid" to "Клапан модулятора АБС (задний контур)"),
-        0x55 to ("No Malfunction (ABS OK)" to "Ошибок системы ABS нет"),
-        0x61 to ("ABS Actuator Motor / Relay" to "Насос-мотор или реле модулятора АБС"),
-        0x71 to ("ABS Control Unit / Battery V" to "Питание или блок управления АБС"),
+        0x02 to ("Vehicle Speed Sensor (A/T)" to "Датчик скорости привода спидометра / АКПП"),
+        0x03 to ("Throttle Position Sensor (A/T)" to "Датчик TPS (сигнал для АКПП)"),
+        0x04 to ("Shift Solenoid Valve A" to "Соленоид переключения A (Shift A)"),
+        0x05 to ("Shift Solenoid Valve B" to "Соленоид переключения B (Shift B)"),
+        0x07 to ("Overrun Clutch Solenoid" to "Соленоид Overrun Clutch"),
+        0x08 to ("Fluid Temp Sensor" to "Датчик температуры жидкости АКПП (ATF)"),
+        0x11 to ("Line Pressure Solenoid" to "Соленоид линейного давления (Line Pressure)"),
+        0x12 to ("TCC Solenoid" to "Соленоид блокировки гидротрансформатора (Lock-up)"),
+        0x13 to ("TCC On/Off Solenoid" to "Соленоид Lock-up On/Off"),
+        0x15 to ("Turbine Revolution Sensor" to "Датчик оборотов турбины (входной вал)")
     )
 
     val nissanAttesaCodes = mapOf(
-        0x01 to ("Front Right Wheel Speed (4WD)" to "Датчик скорости переднего правого колеса (ATTESA)"),
-        0x02 to ("Front Left Wheel Speed (4WD)" to "Датчик скорости переднего левого колеса (ATTESA)"),
-        0x03 to ("Rear Right Wheel Speed (4WD)" to "Датчик скорости заднего правого колеса (ATTESA)"),
-        0x04 to ("Rear Left Wheel Speed (4WD)" to "Датчик скорости заднего левого колеса (ATTESA)"),
-        0x07 to ("G-Sensor (Longitudinal / Lateral)" to "Датчик ускорений G-Sensor (под подлокотником)"),
-        0x09 to ("ETS Oil Pressure Sensor" to "Датчик давления масла в гидросистеме ATTESA"),
-        0x0B to ("ETS Hydraulic Pump Motor" to "Насос гидроаккумулятора полного привода (в багажнике)"),
-        0x0C to ("ETS Solenoid Valve" to "Пропорциональный соленоид давления ATTESA"),
-        0x0E to ("TPS Signal to ATTESA ECU" to "Нет сигнала дросселя (TPS) на блок 4WD"),
-        0x55 to ("No Malfunction (ATTESA OK)" to "Ошибок полного привода ATTESA E-TS нет"),
+        0x11 to ("4WD Warning Light" to "Сигнализатор неисправности системы 4WD"),
+        0x21 to ("G-Sensor Circuit" to "Цепь G-сенсора (датчик продольного ускорения)"),
+        0x31 to ("G-Sensor Circuit (Lateral)" to "Цепь бокового G-сенсора"),
+        0x52 to ("Pump Motor Relay Circuit" to "Цепь реле мотора насоса ATTESA"),
+        0x53 to ("Pump Motor Relay (ON fail)" to "Реле мотора насоса — не отключается"),
+        0x61 to ("Pump Motor Circuit" to "Цепь мотора насоса ATTESA E-TS"),
+        0x71 to ("Torque Split Sender (Front)" to "Цепь датчика момента передней муфты")
+    )
+
+    val nissanAbsCodes = mapOf(
+        0x12 to ("FR Wheel Sensor" to "Датчик ABS передний правый (FR)"),
+        0x13 to ("FL Wheel Sensor" to "Датчик ABS передний левый (FL)"),
+        0x14 to ("RR Wheel Sensor" to "Датчик ABS задний правый (RR)"),
+        0x15 to ("RL Wheel Sensor" to "Датчик ABS задний левый (RL)"),
+        0x16 to ("Stop Lamp Switch" to "Датчик стоп-сигнала"),
+        0x18 to ("G-Sensor Circuit" to "Датчик продольного ускорения (G-sensor)"),
+        0x21 to ("FR Inlet Solenoid" to "Впускной клапан ABS передний правый"),
+        0x22 to ("FR Outlet Solenoid" to "Выпускной клапан ABS передний правый"),
+        0x25 to ("Actuator Solenoid" to "Соленоид модулятора ABS / ошибка клапана"),
+        0x41 to ("Actuator Motor" to "Мотор насоса ABS"),
+        0x51 to ("Actuator Motor Relay" to "Реле мотора ABS / залипание мотора"),
+        0x55 to ("No Malfunction" to "Ошибок ABS не обнаружено"),
+        0x63 to ("Solenoid Valve" to "Клапан соленоида ABS"),
+        0x71 to ("Control Unit (ECU)" to "Блок управления ABS (внутренняя ошибка)")
     )
 
     val nissanHicasCodes = mapOf(
-        0x01 to ("HICAS Motor Circuit" to "Электромотор задней рулевой рейки HICAS"),
-        0x02 to ("Vehicle Speed Sensor (HICAS)" to "Нет сигнала скорости от приборной панели"),
-        0x03 to ("Steering Angle Sensor" to "Датчик угла поворота переднего руля"),
-        0x04 to ("Rear Steering Sensor" to "Датчик положения задней рейки (Main / Sub)"),
-        0x05 to ("Engine Speed Signal (HICAS)" to "Нет сигнала оборотов двигателя на блок HICAS"),
-        0x06 to ("Clutch / Neutral Switch" to "Датчик педали сцепления / нейтрали"),
-        0x55 to ("No Malfunction (HICAS OK)" to "Ошибок системы Super HICAS нет"),
+        0x01 to ("Power Supply" to "Питание блока HICAS"),
+        0x11 to ("HICAS Motor Output" to "Выход на мотор HICAS"),
+        0x21 to ("Main Sensor (Steering Angle)" to "Главный датчик угла поворота руля"),
+        0x22 to ("Sub Sensor (Steering Angle)" to "Доп. датчик угла поворота руля"),
+        0x31 to ("Vehicle Speed Sensor" to "Датчик скорости автомобиля"),
+        0x41 to ("Rear Main Sensor" to "Главный датчик задней рейки"),
+        0x42 to ("Rear Sub Sensor" to "Доп. датчик задней рейки"),
+        0x51 to ("HICAS Control Unit" to "Блок управления HICAS (внутренняя ошибка)")
     )
 
-    val nissanClimateCodes = mapOf(
-        0x21 to "Датчик температуры воздуха в салоне (In-vehicle Sensor)",
-        0x22 to "Датчик температуры наружного воздуха (Ambient Sensor)",
-        0x24 to "Датчик температуры испарителя (Intake / Evap Sensor)",
-        0x25 to "Датчик солнечной радиации (Sunload Sensor)",
-        0x26 to "Потенциометр заслонки смешивания воздуха (Air Mix Door PBR)",
+    val standardObdCodes = mapOf(
+        "P0100" to ("MAF Circuit Malfunction" to "Неисправность цепи расходомера воздуха (MAF)"),
+        "P0105" to ("MAP Circuit Malfunction" to "Неисправность датчика абсолютного давления (MAP)"),
+        "P0110" to ("IAT Circuit Malfunction" to "Неисправность датчика температуры впускного воздуха (IAT)"),
+        "P0115" to ("ECT Circuit Malfunction" to "Неисправность датчика температуры охлаждающей жидкости (ECT)"),
+        "P0120" to ("TPS Circuit Malfunction" to "Неисправность датчика положения дросселя (TPS)"),
+        "P0130" to ("O2 Sensor Circuit Bank 1" to "Неисправность цепи лямбда-зонда (банк 1)"),
+        "P0171" to ("System Too Lean Bank 1" to "Слишком бедная смесь (банк 1)"),
+        "P0172" to ("System Too Rich Bank 1" to "Слишком богатая смесь (банк 1)"),
+        "P0300" to ("Random/Multiple Misfire" to "Обнаружены случайные пропуски зажигания"),
+        "P0301" to ("Cylinder 1 Misfire" to "Пропуск зажигания в цилиндре 1"),
+        "P0302" to ("Cylinder 2 Misfire" to "Пропуск зажигания в цилиндре 2"),
+        "P0303" to ("Cylinder 3 Misfire" to "Пропуск зажигания в цилиндре 3"),
+        "P0304" to ("Cylinder 4 Misfire" to "Пропуск зажигания в цилиндре 4"),
+        "P0305" to ("Cylinder 5 Misfire" to "Пропуск зажигания в цилиндре 5"),
+        "P0306" to ("Cylinder 6 Misfire" to "Пропуск зажигания в цилиндре 6"),
+        "P0325" to ("Knock Sensor Malfunction" to "Неисправность датчика детонации"),
+        "P0335" to ("CKP Sensor Malfunction" to "Неисправность датчика положения коленвала (CKP)"),
+        "P0340" to ("CMP Sensor Malfunction" to "Неисправность датчика положения распредвала (CMP)"),
+        "P0400" to ("EGR Flow Malfunction" to "Неисправность системы EGR"),
+        "P0420" to ("Catalyst Efficiency Low" to "Низкая эффективность катализатора (банк 1)"),
+        "P0440" to ("EVAP System Malfunction" to "Неисправность системы улавливания паров топлива (EVAP)"),
+        "P0500" to ("Vehicle Speed Sensor" to "Неисправность датчика скорости автомобиля"),
+        "P0505" to ("IAC System Malfunction" to "Неисправность системы холостого хода (IAC)"),
+        "P0600" to ("Serial Communication Link" to "Ошибка связи между блоками управления")
     )
-    fun getDtcGuide(hexCode: String, targetDest: Int = 0xEF): DtcGuide {
-        val code = hexCode.uppercase()
-        if (code == "00" || code == "55") {
-            return DtcGuide(
-                summary = "Память самодиагностики выбранного блока чиста — активных и сохранённых неисправностей не зафиксировано.",
-                suspectParts = listOf("Все контролируемые датчики и исполнительные механизмы в норме"),
-                repairSteps = listOf("Ремонт не требуется. Можно продолжать штатную эксплуатацию.")
-            )
+
+    fun getSmartFix(code: Int, isEcu: Boolean, isTcu: Boolean, isAbs: Boolean = false, isHicas: Boolean = false): String {
+        if (code == 0x55) return "Ошибок нет. Система в норме."
+        val info = when {
+            isEcu -> nissanEcuCodes[code]
+            isTcu -> nissanTcuCodes[code]
+            isAbs -> nissanAbsCodes[code]
+            isHicas -> nissanHicasCodes[code]
+            else -> null
         }
-        return when (targetDest) {
-            0xEA -> when (code) {
-                "01" -> DtcGuide("Обрыв или замыкание датчика оборотов выходного вала АКПП.", listOf("Датчик оборотов на корпусе АКПП", "Разъём жгута АКПП", "Стружка на сердечнике"), listOf("1. Проверьте разъём датчика на корпусе АКПП.", "2. Сопротивление обмотки должно быть ~500–650 Ом."))
-                "04", "05" -> DtcGuide("Обрыв или замыкание в цепи соленоида переключения передач A/B.", listOf("Соленоиды в гидроблоке АКПП", "Внутренняя проводка поддона АКПП"), listOf("1. Измерьте сопротивление пина соленоида на массу (~20–30 Ом).", "2. При обрыве замените сборку соленоидов в поддоне."))
-                "0A" -> DtcGuide("Неисправность в цепи соленоида линейного давления — АКПП переключается с жёсткими пинками.", listOf("Балластный резистор АКПП под капотом (на брызговике)", "Соленоид давления в гидроблоке"), listOf("1. Проверьте керамический балластный резистор под капотом (~11–15 Ом).", "2. Измерьте сопротивление соленоида давления (~2.5–5 Ом)."))
-                else -> DtcGuide("Электрическая неисправность в системе управления АКПП (код $code).", listOf("Жгут и разъёмы АКПП", "Соленоиды гидроблока RE4R01A/03A"), listOf("1. Проверьте разъёмы жгута АКПП на влагу/масло ATF.", "2. Сбросьте ошибки и проверьте повторно."))
-            }
-            0xE1 -> DtcGuide(
-                summary = "Неисправность в системе антиблокировки тормозов ABS (код $code).",
-                suspectParts = listOf("Колёсный датчик вращения ABS и его проводка в арке", "Загрязнение зубчатого венца ступицы", "Реле или мотор модулятора ABS под капотом"),
-                repairSteps = listOf("1. Проверьте сопротивление указанного колёсного датчика (норма ~0.9–1.3 кОм) и целостность провода при повороте руля.", "2. Очистите зубчатое кольцо на ступице от грязи и металлической пыли.", "3. Проверьте предохранители ABS и разъём гидроблока.")
-            )
-            0xE3 -> DtcGuide(
-                summary = "Неисправность в системе полного привода ATTESA E-TS (код $code) — автомобиль переведён в заднеприводный режим.",
-                suspectParts = listOf("Датчик ускорений G-Sensor (в центральном тоннеле)", "Насос и датчик давления ATTESA в багажнике", "Датчики скорости колёс", "Уровень жидкости Nissan Matic D в бачке ATTESA"),
-                repairSteps = listOf("1. Проверьте уровень жидкости в бачке ATTESA в багажнике.", "2. При ошибке 07 проверьте разъём G-Sensor под подлокотником.", "3. Проверьте предохранитель насоса 4WD и сбросьте коды.")
-            )
-            0xE4 -> DtcGuide(
-                summary = "Неисправность в системе подруливания задних колёс Super HICAS (код $code).",
-                suspectParts = listOf("Электромотор задней рулевой рейки", "Датчик угла поворота руля в рулевой колонке", "Датчик положения задней рейки", "Сигнал скорости от приборки"),
-                repairSteps = listOf("1. Проверьте разъёмы на задней рулевой рейке и силовое питание HICAS.", "2. Во вкладке «Тесты» запустите принудительный поворот рейки влево/вправо для проверки мотора.")
-            )
-            else -> when (code) {
-                "11" -> DtcGuide("Нет опорного сигнала от датчика распредвала/коленвала (CAS).", listOf("Датчик CAS на торце ГБЦ", "Разъём и жгут CAS"), listOf("1. Проверьте разъём CAS и наличие +12В/массы.", "2. Проверьте приводной шлиц датчика."))
-                "12", "15" -> DtcGuide("Выход сигнала расходомера воздуха (MAF) за пределы нормы.", listOf("Датчик MAF", "Отпайка контактов разъёма внутри платы MAF", "Подсос воздуха после MAF"), listOf("1. На ХХ вольтаж MAF должен быть ~1.0–1.2 В.", "2. Пропаяйте ножки разъёма внутри датчика MAF."))
-                "13" -> DtcGuide("Обрыв или замыкание в цепи двухконтактного датчика температуры ОЖ (ДТОЖ).", listOf("Двухпиновый датчик ОЖ на верхнем патрубке ГБЦ", "Окисленный разъём"), listOf("1. Посмотрите ОЖ в приложении (-50 °C = обрыв).", "2. Очистите контакты двухпиновой фишки."))
-                "21" -> DtcGuide("Нет сигнала подтверждения зажигания в цепи катушек или коммутатора.", listOf("Коммутатор зажигания (Igniter)", "Катушки 1–6", "Моторная коса катушек"), listOf("1. Осмотрите проводку катушек под крышкой ГБЦ.", "2. Используйте тест Power Balance во вкладке «Тесты» для поиска неработающего цилиндра."))
-                "23" -> DtcGuide("Некорректный сигнал концевика холостого хода в датчике дросселя (TPS).", listOf("Датчик TPS", "Сбитая регулировка TPS"), listOf("1. На заглушенном моторе с зажиганием отрегулируйте TPS на 0.44–0.48 В, чтобы загорелась зелёная плашка «КОНЦ. ХХ»."))
-                "33", "53" -> DtcGuide("Кислородный датчик (лямбда) не переключает смесь или неисправен подогрев.", listOf("Кислородный датчик в даунпайпе", "Предохранитель подогрева O2"), listOf("1. На прогретом ХХ вольтаж лямбды должен меняться 0.1–0.85 В.", "2. Если замер на 0.00 В или 1.27 В — проверьте питание подогрева и замените датчик."))
-                "34" -> DtcGuide("Обрыв цепи датчика детонации (Knock Sensor) — ЭБУ ушёл в аварийный поздний УОЗ.", listOf("Датчик детонации на блоке цилиндров", "Экранированный кабель датчика"), listOf("1. Проверьте фишку датчика детонации под впускным коллектором.", "2. Сопротивление датчика на массу должно быть ~500–620 кОм."))
-                else -> DtcGuide("Отклонение сигнала по цепи управления двигателя (код $code).", listOf("Соответствующий датчик или клапан", "Разъём и проводка"), listOf("1. Проверьте контакты разъёма и питание цепи.", "2. Сбросьте ошибки и проверьте повторное появление."))
-            }
+        if (info == null) return "Неизвестная ошибка. Сохраните отчёт и проверьте распиновку/источник кода."
+
+        val (name, desc) = info
+        val base = "$name: $desc."
+
+        val action = when {
+            isEcu && code == 0x11 -> "Проверьте датчик положения коленвала (CAS), его разъём и проводку. Частая причина: плохой контакт или износ."
+            isEcu && (code == 0x12 || code == 0x15) -> "Проверьте разъём MAF и утечки воздуха после фильтра. Очистите MAF спецсредством."
+            isEcu && code == 0x13 -> "Проверьте датчик температуры ОЖ и контакты. Если температура на приборке странная — начните с него."
+            isEcu && code == 0x34 -> "Проверьте разъём датчика детонации, момент затяжки и проводку. Убедитесь, что нет реальной детонации."
+            isEcu && code == 0x43 -> "Проверьте TPS: напряжение на холостом ходу, плавность хода и разъём."
+            isEcu && code == 0x51 -> "Проверьте цепь форсунок, разъёмы и проводку. Измерьте сопротивление форсунок."
+            isEcu && (code == 0x33 || code == 0x53) -> "Проверьте лямбда-зонд, подогрев и подсос воздуха во впуске/выхлопе."
+
+            isTcu && code == 0x08 -> "Проверьте датчик температуры ATF и проводку. Если температура АКПП неадекватная — начните с него."
+            isTcu && code == 0x03 -> "Проверьте сигнал TPS, идущий в АКПП. Некорректный TPS вызывает жёсткие переключения."
+            isTcu && code == 0x15 -> "Проверьте датчик оборотов турбины (входной вал) и разъём."
+
+            isAbs && (code == 0x12 || code == 0x13 || code == 0x14 || code == 0x15) -> "Проверьте датчик ABS на колесе, зазор, зубчатое кольцо и проводку в арке."
+            isAbs && code == 0x16 -> "Проверьте концевик стоп-сигнала и питание на нём."
+            isAbs && (code == 0x41 || code == 0x51) -> "Проверьте мотор/реле насоса ABS, питание и массу блока."
+            isHicas -> "Проверьте датчики угла/рейки HICAS, питание блока и разъёмы. После ремонта может потребоваться калибровка."
+
+            else -> "Проверьте разъём датчика, проводку на обрыв/КЗ и питание/массу."
         }
+
+        return "$base $action"
     }
 }

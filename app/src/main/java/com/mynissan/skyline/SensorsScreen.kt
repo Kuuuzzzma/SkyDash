@@ -1,4 +1,4 @@
-﻿package com.mynissan.skyline
+package com.mynissan.skyline
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border

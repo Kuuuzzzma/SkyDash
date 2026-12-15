@@ -129,7 +129,6 @@ fun SettingsTabScreen(d: RbTelemetry, profile: CarProfile) {
                 SettingsAutoTab(
                     d = d,
                     profile = profile,
-                    ctx = ctx,
                     accentColor = accentColor,
                     panelBorderColor = panelBorderColor,
                     selectedMaf = selectedMaf,
@@ -182,3 +181,4 @@ fun SettingsTabScreen(d: RbTelemetry, profile: CarProfile) {
         }
     }
 }
+

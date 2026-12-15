@@ -1,4 +1,4 @@
-﻿package com.mynissan.skyline.screens.drag
+package com.mynissan.skyline.screens.drag
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background

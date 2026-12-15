@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- FTDI (Nissan-14) -->
+    <!-- FTDI (Nissan-14 / FT232 etc.) -->
     <usb-device vendor-id="1027" />
-    <!-- CH340 / CH341 -->
+    <!-- WCH CH340 / CH341 / CH9102 -->
     <usb-device vendor-id="6790" />
-    <!-- CP210x -->
+    <!-- Silicon Labs CP2102 / CP2104 -->
     <usb-device vendor-id="4292" />
-    <!-- PL2303 -->
+    <!-- Prolific PL2303 -->
     <usb-device vendor-id="1659" />
+    <!-- Espressif ESP32-S2/S3/C3 USB-JTAG/serial -->
+    <usb-device vendor-id="12346" />
+    <!-- Generic USB CDC-ACM (class 2 subclass 2) and CDC data (class 10) -->
+    <usb-device class="2" subclass="2" />
+    <usb-device class="10" />
 </resources>

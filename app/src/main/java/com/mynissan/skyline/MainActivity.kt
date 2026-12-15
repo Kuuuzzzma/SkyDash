@@ -1,4 +1,4 @@
-﻿package com.mynissan.skyline
+package com.mynissan.skyline
 
 import android.Manifest
 import android.app.Activity
@@ -90,9 +90,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+        private fun handleUsbAttachIntent(intent: android.content.Intent?) {
+        val action = intent?.action ?: return
+        if (action != android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED &&
+            action != android.hardware.usb.UsbManager.ACTION_USB_ACCESSORY_ATTACHED
+        ) return
+        val device = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE, android.hardware.usb.UsbDevice::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra<android.hardware.usb.UsbDevice>(android.hardware.usb.UsbManager.EXTRA_DEVICE)
+        }
+        runCatching { ConnectionStore.load(this) }
+        val devInfo = device?.let { d -> ": ${d.deviceName} VID=${d.vendorId} PID=${d.productId}" } ?: ""
+        ConsultDebugLog.add("USB", "Обнаружен USB-адаптер$devInfo. Запрос разрешения/подключение...")
+        if (device != null) {
+            val usb = getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager
+            if (!usb.hasPermission(device)) {
+                val pi = android.app.PendingIntent.getBroadcast(
+                    this, 1001,
+                    android.content.Intent("com.mynissan.skyline.USB_PERMISSION").setPackage(packageName),
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
+                )
+                runCatching { usb.requestPermission(device, pi) }
+            }
+        }
+        runCatching { ConsultManager.start(this) }
+        runCatching { BackgroundLinkService.start(this) }
+    }
+override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUsbAttachIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -124,6 +158,7 @@ class MainActivity : ComponentActivity() {
         if (AppSettingsStore.runInBackground.value) {
             runCatching { BackgroundLinkService.start(this) }
         }
+        handleUsbAttachIntent(intent)
         setContent { MyNissanApp() }
     }
 }
@@ -356,11 +391,15 @@ fun MyNissanApp() {
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("ИСТОРИЯ ПОДКЛЮЧЕНИЯ ECU", fontWeight = FontWeight.Medium, fontSize = 16.sp, color = Color.White, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text("ИСТОРИЯ ПОДКЛЮЧЕНИЯ", fontWeight = FontWeight.Medium, fontSize = 16.sp, color = Color.White, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(
+                            "Авто: " + carProfile.displayTitle + " • ЭБУ: " + (data.ecuId.ifBlank { "—" }) + " • Протокол: " + (data.protocolLabel.ifBlank { "не определён" }),
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            fontWeight = FontWeight.Normal
+                        )
                         Text("Статус: " + data.statusText, color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Normal, maxLines = 1, softWrap = false)
-                        if (data.protocolLabel.isNotBlank()) {
-                            Text("Канал/протокол: " + data.protocolLabel, color = Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.Normal, maxLines = 2)
-                        }
                         if (historySaveNote.isNotEmpty()) {
                             Text(historySaveNote, color = Color(0xFF4ADE80), fontSize = 11.sp, fontWeight = FontWeight.Normal)
                         }
@@ -483,7 +522,7 @@ fun MyNissanApp() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(carProfile.shortTitle, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                    Text(carProfile.displayTitle, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
 
                     // Мигающая векторная иконка детонации (держится до ручного сброса в "Логах")
                     val hasKnock = data.knockActive || globalKnockEvents.isNotEmpty()
@@ -615,19 +654,13 @@ fun MyNissanApp() {
                                 .clip(CircleShape)
                                 .background(connColor)
                         )
-                        val topLabel = when {
-                            data.demoMode -> "DEMO"
-                            data.connected && data.protocolLabel.isNotBlank() -> data.protocolLabel
-                            data.connected -> data.ecuId
-                            else -> "ECU"
-                        }
                         Text(
-                            topLabel,
+                            "ECU",
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            softWrap = false
                         )
                     }
 // Чистые часы без кнопки карандаша
@@ -764,3 +797,5 @@ private fun TopBarIconPill(
         )
     }
 }
+
+

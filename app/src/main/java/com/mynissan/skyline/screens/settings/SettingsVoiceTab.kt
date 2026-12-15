@@ -1,4 +1,4 @@
-﻿package com.mynissan.skyline.screens.settings
+package com.mynissan.skyline.screens.settings
 
 import android.content.Context
 import androidx.compose.foundation.background

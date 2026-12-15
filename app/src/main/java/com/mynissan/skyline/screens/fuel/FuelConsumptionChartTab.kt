@@ -1,4 +1,4 @@
-﻿package com.mynissan.skyline.screens.fuel
+package com.mynissan.skyline.screens.fuel
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background

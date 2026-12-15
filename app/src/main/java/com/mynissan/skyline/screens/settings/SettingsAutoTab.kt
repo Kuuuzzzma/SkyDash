@@ -1,8 +1,5 @@
 package com.mynissan.skyline.screens.settings
 
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothManager
-import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,11 +15,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mynissan.skyline.CarProfile
+import com.mynissan.skyline.BluetoothSppTransport
 import com.mynissan.skyline.CarProfileStore
 import com.mynissan.skyline.ConnectionMode
 import com.mynissan.skyline.ConnectionStore
@@ -32,42 +30,33 @@ import com.mynissan.skyline.MafType
 import com.mynissan.skyline.ProtocolMode
 import com.mynissan.skyline.RbTelemetry
 
-@SuppressLint("MissingPermission")
-private fun bondedBtDevices(context: Context): List<Pair<String, String>> {
-    return runCatching {
-        val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return emptyList()
-        val adapter = mgr.adapter ?: return emptyList()
-        // On Android 12+ BLUETOOTH_CONNECT is required; caller handles permission.
-        adapter.bondedDevices?.map { (it.name ?: "BT") to it.address }?.sortedBy { it.first.lowercase() } ?: emptyList()
-    }.getOrDefault(emptyList())
-}
-
 @Composable
-internal fun ColumnScope.SettingsAutoTab(
+internal fun SettingsAutoTab(
+    profile: com.mynissan.skyline.CarProfile,
     d: RbTelemetry,
-    profile: CarProfile,
-    ctx: Context,
     accentColor: Color,
     panelBorderColor: Color,
     selectedMaf: MafType,
     onStatusBanner: (String) -> Unit
 ) {
+    val ctx = LocalContext.current
+    var selGroup by remember(profile.modelGroup) { mutableStateOf(profile.modelGroup.ifBlank { "Skyline" }) }
+    var selModel by remember(profile.modelName) { mutableStateOf(profile.modelName) }
+    var expandedGroups by remember { mutableStateOf(setOf<String>()) }
+
     val connCfg by ConnectionStore.config.collectAsState()
     var btDevices by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var showBtPicker by remember { mutableStateOf(false) }
-
     fun refreshBt() {
-        btDevices = bondedBtDevices(ctx)
+        btDevices = runCatching { BluetoothSppTransport.listPairedDevices(ctx) }.getOrDefault(emptyList())
     }
-
     LaunchedEffect(Unit) { refreshBt() }
 
-    // Локальное состояние выбора группы/модели (применяется сразу в профиль)
-    var selGroup by remember { mutableStateOf(profile.modelGroup) }
-    var selModel by remember { mutableStateOf(profile.modelName) }
-
-    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Левая колонка: выбор марки/модели (по группам) + мотор/коробка
+    Row(
+        Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Левая колонка: марка / модель / КПП
         Column(
             Modifier
                 .weight(1.05f)
@@ -79,13 +68,14 @@ internal fun ColumnScope.SettingsAutoTab(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("МАРКА / МОДЕЛЬ АВТО", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp)
+            Text("АВТОМОБИЛЬ", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp)
 
-            // Группы: Skyline / Laurel / Silvia / Cedric / Gloria / Stagea
+            Text("Марка / серия:", color = Color(0xFFCBD5E1), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 CarProfileStore.groups().forEach { g ->
                     val groupActive = selGroup == g
-                    Box(
+                    val expanded = expandedGroups.contains(g)
+                    Row(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
@@ -93,24 +83,21 @@ internal fun ColumnScope.SettingsAutoTab(
                             .border(1.dp, if (groupActive) accentColor else Color(0xFF334155), RoundedCornerShape(8.dp))
                             .clickable {
                                 selGroup = g
-                                val first = CarProfileStore.modelsOf(g).firstOrNull()
-                                if (first != null && CarProfileStore.modelsOf(g).none { it.model == selModel }) {
-                                    selModel = first.model
-                                    CarProfileStore.save(ctx, profile.copy(modelGroup = g, modelName = first.model, chassis = first.chassis, engine = first.engines.first(), gearbox = first.gearboxes.first()))
-                                    onStatusBanner("Модель: ${first.model}")
-                                } else {
-                                    CarProfileStore.save(ctx, profile.copy(modelGroup = g))
-                                }
+                                expandedGroups = if (expanded) expandedGroups - g else expandedGroups + g
+                                CarProfileStore.save(ctx, profile.copy(modelGroup = g))
                             }
-                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(g, color = if (groupActive) Color.White else Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(g, color = if (groupActive) Color.White else Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                        Text(if (expanded) "▾" else "▸", color = if (groupActive) accentColor else Color(0xFF94A3B8), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
-                    if (groupActive) {
-                        // Развернуть модели группы
+
+                    if (expanded) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
+                                .padding(start = 14.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0xFF0A0E16))
                                 .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(8.dp))
@@ -126,29 +113,26 @@ internal fun ColumnScope.SettingsAutoTab(
                                         .background(if (modelActive) accentColor.copy(alpha = 0.25f) else Color(0xFF111827))
                                         .border(1.dp, if (modelActive) accentColor else Color(0xFF334155), RoundedCornerShape(6.dp))
                                         .clickable {
+                                            selGroup = g
                                             selModel = m.model
-                                            CarProfileStore.save(ctx, profile.copy(modelGroup = g, modelName = m.model, chassis = m.chassis, engine = m.engines.first(), gearbox = m.gearboxes.first()))
-                                            onStatusBanner("Модель: ${m.model} (${m.chassis})")
+                                            CarProfileStore.save(
+                                                ctx,
+                                                profile.copy(
+                                                    modelGroup = g,
+                                                    modelName = m.model,
+                                                    chassis = m.chassis,
+                                                    engine = m.engines.first(),
+                                                    gearbox = m.gearboxes.first()
+                                                )
+                                            )
+                                            onStatusBanner("Модель: ${m.model}")
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
                                 ) {
                                     Text(m.model, color = if (modelActive) Color.White else Color(0xFFCBD5E1), fontSize = 10.5.sp, fontWeight = if (modelActive) FontWeight.Bold else FontWeight.Medium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            Text("Статус: ${d.statusText}", color = accentColor, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-
-            Text("Двигатель (штатные для модели):", color = Color(0xFFCBD5E1), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val spec = CarProfileStore.specFor(selModel)
-                val engines = spec?.engines ?: listOf(profile.engine)
-                engines.forEach { eng ->
-                    SettingsOutlineBtn(text = eng, active = profile.engine == eng, accent = accentColor, modifier = Modifier.fillMaxWidth()) {
-                        CarProfileStore.save(ctx, profile.copy(engine = eng)); onStatusBanner("Двигатель: $eng")
                     }
                 }
             }
@@ -159,13 +143,13 @@ internal fun ColumnScope.SettingsAutoTab(
                 val gearboxes = spec?.gearboxes ?: listOf(profile.gearbox)
                 gearboxes.forEach { gb ->
                     SettingsOutlineBtn(text = gb, active = profile.gearbox == gb, accent = accentColor, modifier = Modifier.fillMaxWidth()) {
-                        CarProfileStore.save(ctx, profile.copy(gearbox = gb)); onStatusBanner("КПП: $gb")
+                        CarProfileStore.save(ctx, profile.copy(gearbox = gb)); onStatusBanner("КПП: ${gb}")
                     }
                 }
             }
         }
 
-        // Правая колонка: опции оборудования + подключение + MAF + действия
+        // Правая колонка: оборудование + подключение + действия
         Column(
             Modifier
                 .weight(0.95f)
@@ -178,15 +162,24 @@ internal fun ColumnScope.SettingsAutoTab(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("ОБОРУДОВАНИЕ АВТО", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp)
+            Text("MAF (калибровка):", color = Color(0xFFCBD5E1), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                MafType.entries.forEach { maf ->
+                    SettingsOutlineBtn(text = maf.title, active = selectedMaf == maf, accent = accentColor, modifier = Modifier.weight(1f)) {
+                        ConsultManager.selectedMaf.value = maf
+                        onStatusBanner("MAF: ${maf.title}")
+                    }
+                }
+            }
             SettingsSwitchRow("Внешний маслокулер", "Учитывать в расчёте температуры масла", profile.hasOilCooler, accentColor) { CarProfileStore.setOilCooler(ctx, it) }
             SettingsSwitchRow("Задняя рейка HICAS", "Опрос блока 0xE4 (Super HICAS)", profile.hasRearHicas, accentColor) { CarProfileStore.setHasHicas(ctx, it) }
             SettingsSwitchRow("Полный привод (ATTESA E-TS)", "Опрос блока 0xE3 (GT-R / GTS4)", profile.hasAttesa, accentColor) { CarProfileStore.setHasAttesa(ctx, it) }
-            SettingsSwitchRow("ABS", "Блок ABS 0xE1 в меню ошибок", profile.hasAbs, accentColor) { CarProfileStore.setHasAbs(ctx, it) }
+            SettingsSwitchRow("ABS", "Блок ABS 0xE1 в базе ошибок", profile.hasAbs, accentColor) { CarProfileStore.setHasAbs(ctx, it) }
 
             Spacer(Modifier.height(2.dp))
             Text("ПОДКЛЮЧЕНИЕ / ПРОТОКОЛ", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp)
 
-            Text("Канал связи:", color = Color(0xFFCBD5E1), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            Text("Режим связи:", color = Color(0xFFCBD5E1), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ConnectionMode.entries.forEach { mode ->
                     SettingsOutlineBtn(
@@ -196,7 +189,7 @@ internal fun ColumnScope.SettingsAutoTab(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         ConnectionStore.setMode(ctx, mode)
-                        onStatusBanner("Канал: ${mode.title}")
+                        onStatusBanner("Связь: ${mode.title}")
                         ConsultTransport.reconnect()
                     }
                 }
@@ -205,12 +198,12 @@ internal fun ColumnScope.SettingsAutoTab(
             if (connCfg.mode == ConnectionMode.BLUETOOTH_ONLY || connCfg.mode == ConnectionMode.AUTO) {
                 val btLabel = if (connCfg.btDeviceMac.isNotBlank()) "${connCfg.btDeviceName.ifBlank { "BT" }} (${connCfg.btDeviceMac})" else "Не выбрано"
                 Text("Bluetooth SPP (ELM327 / HC-05 / ESP32):", color = Color(0xFFCBD5E1), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                Text("Устройство: $btLabel", color = Color.White, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("Устройство: ${btLabel}", color = Color.White, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SettingsOutlineBtn("Выбрать устройство", false, accentColor, Modifier.weight(1f)) {
                         refreshBt(); showBtPicker = !showBtPicker
                     }
-                    SettingsOutlineBtn("Обновить", false, accentColor, Modifier.weight(0.55f)) {
+                    SettingsOutlineBtn("Обновить", false, accentColor, Modifier.weight(0.7f)) {
                         refreshBt(); onStatusBanner("Список Bluetooth обновлён (${btDevices.size})")
                     }
                 }
@@ -225,11 +218,7 @@ internal fun ColumnScope.SettingsAutoTab(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (btDevices.isEmpty()) {
-                            Text(
-                                "Нет сопряжённых устройств. Сопрягите ELM327/HC-05 в настройках Android (Bluetooth), затем нажмите «Обновить».",
-                                color = Color(0xFFFBBF24),
-                                fontSize = 10.sp
-                            )
+                            Text("Нет сопряжённых устройств. Выполните pairing в Android.", color = Color(0xFFFBBF24), fontSize = 10.sp)
                         } else {
                             btDevices.forEach { (name, mac) ->
                                 val active = connCfg.btDeviceMac.equals(mac, ignoreCase = true)
@@ -242,7 +231,7 @@ internal fun ColumnScope.SettingsAutoTab(
                                         .clickable {
                                             ConnectionStore.setBtDevice(ctx, name, mac)
                                             showBtPicker = false
-                                            onStatusBanner("Bluetooth: $name ($mac)")
+                                            onStatusBanner("Bluetooth: ${name} (${mac})")
                                             ConsultTransport.reconnect()
                                         }
                                         .padding(horizontal = 8.dp, vertical = 7.dp)
@@ -255,7 +244,7 @@ internal fun ColumnScope.SettingsAutoTab(
                             }
                         }
                         if (Build.VERSION.SDK_INT >= 31) {
-                            Text("Android 12+: требуется разрешение «Устройства поблизости / Bluetooth».", color = Color(0xFF64748B), fontSize = 9.sp)
+                            Text("Android 12+: нужно разрешение на поиск Bluetooth-устройств поблизости.", color = Color(0xFF64748B), fontSize = 9.sp)
                         }
                     }
                 }
@@ -278,16 +267,6 @@ internal fun ColumnScope.SettingsAutoTab(
             }
 
             Spacer(Modifier.height(2.dp))
-            Text("MAF (калибровка):", color = Color(0xFFCBD5E1), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                MafType.entries.forEach { maf ->
-                    SettingsOutlineBtn(text = maf.title, active = selectedMaf == maf, accent = accentColor, modifier = Modifier.weight(1f)) {
-                        ConsultManager.selectedMaf.value = maf
-                        onStatusBanner("MAF: ${maf.title}")
-                    }
-                }
-            }
-
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsOutlineBtn("Переподключить", false, accentColor, Modifier.weight(1f)) {
                     ConsultTransport.reconnect()

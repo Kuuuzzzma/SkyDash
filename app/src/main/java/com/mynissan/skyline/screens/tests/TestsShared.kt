@@ -77,8 +77,8 @@ internal fun TestControlBlock(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF0A0E17))
-            .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(8.dp))
+            .background(Color(0xFF161B26))
+            .border(1.dp, Color(0xFF334155), RoundedCornerShape(8.dp))
             .padding(9.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         content = {

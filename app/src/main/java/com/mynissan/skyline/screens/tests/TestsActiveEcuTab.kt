@@ -146,8 +146,8 @@ internal fun TestsActiveEcuTab(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(9.dp))
-                    .background(Color(0xFF0F172A))
-                    .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(9.dp))
+                    .background(Color(0xFF161B26))
+                    .border(1.dp, panelBorderColor, RoundedCornerShape(9.dp))
                     .padding(9.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -214,8 +214,8 @@ internal fun TestsActiveEcuTab(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(9.dp))
-                    .background(Color(0xFF0F172A))
-                    .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(9.dp))
+                    .background(Color(0xFF161B26))
+                    .border(1.dp, panelBorderColor, RoundedCornerShape(9.dp))
                     .padding(9.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -311,7 +311,7 @@ internal fun TestsActiveEcuTab(
                                     val nextTrim = (timingTrim - 2).coerceIn(-6, 6)
                                     onTimingTrimChange(nextTrim)
                                     if (isRealEcu) ConsultManager.adjustBaseTiming(nextTrim)
-                                    onTestStatusChange("Коррекция УОЗ: ${if (nextTrim >= 0) "+$nextTrim°" else "$nextTrim°"}")
+                                    onTestStatusChange("Коррекция УОЗ: " + (if (nextTrim >= 0) "+${nextTrim}°" else "${nextTrim}°"))
                                 }
                                 TestOutlineBtn("0°", timingTrim == 0 && !timingLocked, accentColor, Modifier.weight(0.8f)) {
                                     onTimingTrimChange(0)
@@ -330,9 +330,9 @@ internal fun TestsActiveEcuTab(
                                     val nextTrim = (timingTrim + 2).coerceIn(-6, 6)
                                     onTimingTrimChange(nextTrim)
                                     if (isRealEcu) ConsultManager.adjustBaseTiming(nextTrim)
-                                    onTestStatusChange("Коррекция УОЗ: ${if (nextTrim >= 0) "+$nextTrim°" else "$nextTrim°"}")
+                                    onTestStatusChange("Коррекция УОЗ: " + (if (nextTrim >= 0) "+${nextTrim}°" else "${nextTrim}°"))
                                 }
-                                TestOutlineBtn(if (timingLocked) "15° ФИКС ✓" else "ФИКС 15°", timingLocked, accentColor, Modifier.weight(1.2f)) {
+                                TestOutlineBtn(if (timingLocked) "15° фиксация ВКЛ" else "Фикс 15°", timingLocked, accentColor, Modifier.weight(1.2f)) {
                                     if (!online) {
                                         onTestStatusChange("Подключите ЭБУ или включите ДЕМО-режим")
                                         return@TestOutlineBtn
@@ -358,7 +358,7 @@ internal fun TestsActiveEcuTab(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(9.dp))
-                        .background(Color(0xFF0F172A))
+                        .background(Color(0xFF161B26))
                         .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
                         .padding(9.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -395,3 +395,10 @@ internal fun TestsActiveEcuTab(
     }
 }
 }
+
+
+
+
+
+
+

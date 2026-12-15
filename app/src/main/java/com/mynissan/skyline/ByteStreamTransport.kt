@@ -111,6 +111,19 @@ class BluetoothSppTransport(
 ) : ByteStreamTransport {
     companion object {
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+
+        @SuppressLint("MissingPermission")
+        fun listPairedDevices(context: Context): List<Pair<String, String>> {
+            val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return emptyList()
+            val adapter = mgr.adapter ?: return emptyList()
+            return runCatching {
+                adapter.bondedDevices
+                    ?.map { d -> (d.name?.takeIf { it.isNotBlank() } ?: "Bluetooth") to (d.address ?: "") }
+                    ?.filter { it.second.isNotBlank() }
+                    ?.sortedBy { it.first.lowercase() }
+                    ?: emptyList()
+            }.getOrDefault(emptyList())
+        }
     }
 
     override val isUsb: Boolean = false

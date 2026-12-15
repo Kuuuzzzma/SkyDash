@@ -14,9 +14,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.mynissan.skyline.AutoLogPrefs
 import com.mynissan.skyline.CarProfileStore
+import com.mynissan.skyline.ConsultCsvLogger
 import com.mynissan.skyline.ConsultManager
 import com.mynissan.skyline.ConsultParam
 import com.mynissan.skyline.LogsOutlineBtn
@@ -59,49 +65,23 @@ private fun LogsMiniToggle(checked: Boolean, accent: Color) {
     }
 }
 
-private fun openLogsFolder(ctx: Context): String {
-    val dir = ConsultManager.getLogsDir(ctx)
-    // Всегда копируем путь — это надёжный fallback для любого файлового менеджера.
-    runCatching {
-        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("logs_path", dir.absolutePath))
-    }
-
-    // 1) Пробуем открыть папку через FileProvider.
-    val openedByProvider = runCatching {
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", dir)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "resource/folder")
+private fun sendLogFile(ctx: Context, file: File): String {
+    return runCatching {
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = if (file.extension.equals("csv", true)) "text/csv" else "application/octet-stream"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "SkyDash log: ${file.name}")
+            putExtra(Intent.EXTRA_TEXT, "Лог SkyDash: ${file.name}")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            clipData = ClipData.newRawUri("logs", uri)
+            clipData = ClipData.newRawUri("log", uri)
         }
-        val chooser = Intent.createChooser(intent, "Открыть папку логов")
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(chooser)
-        true
-    }.getOrDefault(false)
-    if (openedByProvider) return "Папка логов: ${dir.absolutePath} (путь скопирован)"
-
-    // 2) SAF на Documents/MyNissan_Logs.
-    val openedBySaf = runCatching {
-        val externalRoot = Environment.getExternalStorageDirectory().absolutePath
-        val relative = dir.absolutePath.removePrefix("$externalRoot/").trimStart('/', '\\')
-        val docUri = DocumentsContract.buildDocumentUri(
-            "com.android.externalstorage.documents",
-            "primary:$relative"
-        )
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(DocumentsContract.EXTRA_INITIAL_URI, docUri)
+        val chooser = Intent.createChooser(intent, "Отправить лог").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        ctx.startActivity(intent)
-        true
-    }.getOrDefault(false)
-    if (openedBySaf) return "Папка логов: ${dir.absolutePath} (путь скопирован)"
-
-    return "Путь к логам скопирован: ${dir.absolutePath}"
+        ctx.startActivity(chooser)
+        "Отправлен лог: ${file.name}"
+    }.getOrElse { e -> "Ошибка отправки лога: ${e.message ?: e}" }
 }
 
 private fun sensorLabel(param: ConsultParam): String = when (param) {
@@ -140,7 +120,11 @@ fun ColumnScope.LogsCsvTab(
     onKnockArchiveFilesChange: (List<File>) -> Unit,
     onStatusTextChange: (String) -> Unit,
     onOpenFile: (File) -> Unit,
-    onStartNewCsvSession: () -> Unit
+    onStartNewCsvSession: () -> Unit,
+    manualLogging: Boolean,
+    onManualLoggingChange: (Boolean) -> Unit,
+    manualLogRows: Int,
+    manualLogFileName: String?
 ) {
     var sensorDlg by remember { mutableStateOf<String?>(null) }
     val trackSensors = setOf(ConsultParam.RPM, ConsultParam.COOLANT, ConsultParam.TPS, ConsultParam.TIMING)
@@ -271,65 +255,54 @@ fun ColumnScope.LogsCsvTab(
                         }
                     }
                 }
+                                val trackPreset = setOf(ConsultParam.RPM, ConsultParam.COOLANT, ConsultParam.TPS, ConsultParam.TIMING)
+                val selectedTrackMode = SensorSelectionStore.enabledParams.collectAsState().value == trackPreset
+                Text(
+                    "Режим записи лога (какие параметры писать в файл):",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    LogsOutlineBtn("ВСЕ ДАТЧИКИ", false, accentColor, Modifier.weight(1f)) {
+                    LogsOutlineBtn("Все датчики", active = !selectedTrackMode, accent = accentColor, modifier = Modifier.weight(1f)) {
                         SensorSelectionStore.selectAll(ctx)
-                        sensorDlg = "ALL"
-                        onStatusTextChange("Показываю список датчиков полного лога")
+                        onStatusTextChange("Режим записи: все датчики (полный лог)")
                     }
-                    LogsOutlineBtn("ТРЕК (БЫСТРО)", false, accentColor, Modifier.weight(1f)) {
+                    LogsOutlineBtn("Трек", active = selectedTrackMode, accent = accentColor, modifier = Modifier.weight(1f)) {
                         SensorSelectionStore.selectTrackPreset(ctx)
-                        sensorDlg = "TRACK"
-                        onStatusTextChange("Показываю список датчиков трек-лога")
+                        onStatusTextChange("Режим записи: трек (RPM/ОЖ/TPS/УОЗ)")
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    LogsOutlineBtn("ГДЕ ЛОГИ?", false, accentColor, Modifier.weight(1f)) {
-                        onStatusTextChange(openLogsFolder(ctx))
+                LogsOutlineBtn(
+                    text = if (manualLogging) "● Идёт запись... ($manualLogRows)" else "Записать лог",
+                    active = manualLogging,
+                    accent = accentColor,
+                    danger = false,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (manualLogging) {
+                        ConsultCsvLogger.stop()
+                        onManualLoggingChange(false)
+                        onCsvFilesListChange(ConsultManager.listCsvLogs(ctx).filter { it.extension == "csv" })
+                        onKnockArchiveFilesChange(listKnockFiles(ctx))
+                        onStatusTextChange("Запись лога остановлена${manualLogFileName?.let { " — $it" } ?: ""}")
+                    } else {
+                        // Ручной лог всегда полный: ConsultCsvLogger пишет фиксированный
+                        // набор колонок всех датчиков ЭБУ + АКПП (Gear/ATF/Turbine/LockUp/
+                        // LinePressure и т.д.), независимо от переключателя «Все датчики / Трек».
+                        ConsultCsvLogger.start(ctx)
+                        if (ConsultCsvLogger.isLogging.value) {
+                            onManualLoggingChange(true)
+                            onStatusTextChange("Ручная запись лога запущена (все датчики, включая АКПП)")
+                        } else {
+                            onStatusTextChange("Не удалось запустить запись лога")
+                        }
                     }
-                    LogsOutlineBtn("ОБНОВИТЬ СПИСОК", false, accentColor, Modifier.weight(1f)) {
-                        val newCsv = ConsultManager.listCsvLogs(ctx).filter { it.extension == "csv" }
-                        val newKnock = listKnockFiles(ctx)
-                        onCsvFilesListChange(newCsv)
-                        onKnockArchiveFilesChange(newKnock)
-                        onStatusTextChange("Список логов обновлён (${newCsv.size} CSV, ${newKnock.size} отчётов)")
-                    }
-                }
-            }
-            LogsOutlineBtn(
-                text = if (isRecordingCsv) "ОСТАНОВИТЬ ЗАПИСЬ ($csvRowsCount)" else "НАЧАТЬ ЗАПИСЬ ЛОГА (CSV)",
-                active = !isRecordingCsv,
-                accent = accentColor,
-                danger = isRecordingCsv,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (isRecordingCsv) {
-                    onIsRecordingCsvChange(false)
-                    if (alwaysRecord) {
-                        onAlwaysRecordChange(false)
-                        AutoLogPrefs.setAlwaysRecord(ctx, false)
-                    }
-                    onCsvFilesListChange(ConsultManager.listCsvLogs(ctx).filter { it.extension == "csv" })
-                    onStatusTextChange("Лог сохранён (${activeCsvFile?.name}, строк: $csvRowsCount)")
-                } else {
-                    if (!online) {
-                        onStatusTextChange("Нет связи с ЭБУ — подключите адаптер или включите ДЕМО")
-                        return@LogsOutlineBtn
-                    }
-                    onStartNewCsvSession()
-                    onStatusTextChange("Запись лога запущена")
                 }
             }
         }
-        // Счётчик обновлений: после удаления файла список пересобирается сразу же.
-        var filesRefreshTick by remember { mutableIntStateOf(0) }
-        val localCsvFiles = remember(isRecordingCsv, csvFilesList, retentionDays, filesRefreshTick) {
-            val localDir = File(ctx.filesDir, "csv_logs")
-            val fromLocal = if (localDir.exists()) {
-                localDir.listFiles()?.filter { it.isFile && it.extension == "csv" } ?: emptyList()
-            } else emptyList()
-            (fromLocal + csvFilesList).distinctBy { it.name }.sortedByDescending { it.lastModified() }
-        }
+
+        // Правая колонка: записанные логи (файлы) с действиями "Отправить" / "Удалить"
         Column(
             Modifier
                 .weight(1f)
@@ -341,67 +314,72 @@ fun ColumnScope.LogsCsvTab(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                "СОХРАНЁННЫЕ ЛОГИ ПОЕЗДОК (${localCsvFiles.size}) • ХРАНЕНИЕ $retentionDays ДН.",
+                "ЗАПИСАННЫЕ ЛОГИ (${csvFilesList.size})",
                 color = Color(0xFF94A3B8),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Black,
-                letterSpacing = 0.5.sp
+                letterSpacing = 0.6.sp
             )
-            if (localCsvFiles.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "Записанных CSV-логов пока нет — включите «Писать логи всегда» или нажмите «Начать запись»",
-                        color = Color(0xFF64748B),
-                        fontSize = 11.sp
-                    )
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (csvFilesList.isEmpty()) {
+                    Text("Файлов логов пока нет", color = Color(0xFF64748B), fontSize = 10.sp)
                 }
-            } else {
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    localCsvFiles.forEach { file ->
-                        val sizeKb = (file.length() / 1024L).coerceAtLeast(1L)
-                        val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(file.lastModified()))
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF0F172A))
-                                .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(8.dp))
-                                .clickable { onOpenFile(file) }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(file.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("$dateStr • ~$sizeKb КБ", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                            }
-                            Text("ОТКРЫТЬ ›", color = accentColor, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            Text(
-                                "×",
-                                color = Color(0xFFFCA5A5),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clickable {
-                                        val removed = file.delete()
-                                        onCsvFilesListChange(ConsultManager.listCsvLogs(ctx).filter { it.extension == "csv" })
-                                        filesRefreshTick++
-                                        onStatusTextChange(
-                                            if (removed) "Лог удалён: ${file.name}"
-                                            else "Не удалось удалить лог: ${file.name}"
-                                        )
-                                    }
-                                    .padding(horizontal = 4.dp)
-                            )
+                csvFilesList.forEach { file ->
+                    val sizeKb = (file.length() / 1024L).coerceAtLeast(1L)
+                    val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(file.lastModified()))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF0F172A))
+                            .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(8.dp))
+                            .clickable { onOpenFile(file) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(file.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("$dateStr • ~$sizeKb КБ", color = Color(0xFF94A3B8), fontSize = 10.sp)
                         }
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Отправить лог",
+                            tint = accentColor,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onStatusTextChange(sendLogFile(ctx, file)) }
+                                .padding(2.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = "Удалить лог",
+                            tint = Color(0xFFFCA5A5),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val deletedName = file.name
+                                    runCatching { file.delete() }
+                                    onCsvFilesListChange(ConsultManager.listCsvLogs(ctx).filter { it.extension == "csv" })
+                                    onKnockArchiveFilesChange(listKnockFiles(ctx))
+                                    onStatusTextChange("Удалён лог: $deletedName")
+                                }
+                                .padding(2.dp)
+                        )
                     }
                 }
             }
         }
     }
 }
+
+
+

@@ -39,13 +39,28 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="SkyDash"
-            android:screenOrientation="landscape"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.MyNissan"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.CAR_MODE" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/device_filter" />
         </activity>
 
         <provider
@@ -58,13 +73,13 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Foreground-сервис фоновой работы с ЭБУ («работать в фоне») -->
+        <!-- Foreground-service связи с ЭБУ (USB/Bluetooth) -->
         <service
             android:name=".BackgroundLinkService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
-        <!-- Автостарт после загрузки/зажигания (для «включение при запуске») -->
+        <!-- Автостарт связи после перезагрузки/подключения (если включено пользователем) -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
@@ -72,9 +87,12 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <!-- запуск при включении зажигания в авто (питание на USB) -->
+                <!-- Перезапуск при подключении адаптера к хосту (автозапуск по USB) -->
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/device_filter" />
         </receiver>
     </application>
 

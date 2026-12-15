@@ -1,4 +1,4 @@
-﻿package com.mynissan.skyline
+package com.mynissan.skyline
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -204,6 +204,12 @@ fun LogsTabScreen() {
     var knockArchiveFiles by remember { mutableStateOf(listKnockFiles(ctx)) }
     var openedFile by remember { mutableStateOf(null as File?) }
 
+    // Ручная запись лога кнопкой «Записать лог» во вкладке «Логи».
+    // ConsultCsvLogger.isLogging — общий флаг записи (могла быть включена и автозаписью).
+    var manualLogging by remember { mutableStateOf(false) }
+    var manualLogRows by remember { mutableIntStateOf(0) }
+    var manualLogFileName by remember { mutableStateOf(null as String?) }
+
     fun startNewCsvSession() {
         AutoLogPrefs.purgeExpiredLogs(ctx, retentionDays)
         val dir = File(ctx.filesDir, "csv_logs").apply { mkdirs() }
@@ -275,6 +281,18 @@ fun LogsTabScreen() {
             runCatching {
                 activeCsvFile!!.appendText(row + "\n", Charsets.UTF_8)
                 csvRowsCount++
+            }
+        }
+    }
+
+    // Счётчик строк ручного лога (ConsultCsvLogger пишет на каждый кадр из ConsultEngine).
+    val isLoggingNow by ConsultManager.isLogging.collectAsState()
+    LaunchedEffect(isLoggingNow) {
+        if (isLoggingNow) {
+            while (ConsultManager.isLogging.value) {
+                kotlinx.coroutines.delay(500)
+                if (!ConsultManager.isLogging.value) break
+                manualLogRows += 1
             }
         }
     }
@@ -448,7 +466,19 @@ fun LogsTabScreen() {
                     onKnockArchiveFilesChange = { knockArchiveFiles = it },
                     onStatusTextChange = { statusText = it },
                     onOpenFile = { openedFile = it },
-                    onStartNewCsvSession = { startNewCsvSession() }
+                    onStartNewCsvSession = { startNewCsvSession() },
+                    manualLogging = manualLogging,
+                    onManualLoggingChange = {
+                        manualLogging = it
+                        if (it) {
+                            manualLogRows = 0
+                            manualLogFileName = ConsultManager.currentLogName.value
+                        } else {
+                            manualLogFileName = null
+                        }
+                    },
+                    manualLogRows = manualLogRows,
+                    manualLogFileName = manualLogFileName
                 )
             }
             1 -> {

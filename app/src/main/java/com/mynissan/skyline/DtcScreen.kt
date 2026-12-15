@@ -11,6 +11,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -61,6 +63,7 @@ fun DtcTabScreen(data: RbTelemetry) {
     var showArchiveDialog by remember { mutableStateOf(false) }
     var archiveFiles by remember { mutableStateOf(listSavedDtcReports(ctx)) }
     var openedReportFile by remember { mutableStateOf(null as File?) }
+    var archiveDeleteArmed by remember { mutableStateOf(false) }
 
     // Отслеживание детонации по данным телеметрии
     LaunchedEffect(data.knockActive, data.knockRetardDeg) {
@@ -137,111 +140,150 @@ fun DtcTabScreen(data: RbTelemetry) {
 
     // Архив сохранённых отчётов по ошибкам: просмотр, копирование и удаление
     if (showArchiveDialog) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = {
                 showArchiveDialog = false
                 openedReportFile = null
+                archiveDeleteArmed = false
             },
-            containerColor = Color(0xFF161B26),
-            titleContentColor = Color.White,
-            textContentColor = Color(0xFFE2E8F0),
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = openedReportFile?.name ?: "СОХРАНЁННЫЕ ОТЧЁТЫ (${archiveFiles.size})",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (openedReportFile != null) {
-                        DtcTabButton("КОПИРОВАТЬ", false, accentColor) {
-                            val txt = runCatching { openedReportFile!!.readText(Charsets.UTF_8) }.getOrDefault("")
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("DtcFile", txt))
-                            statusText = "Текст отчёта скопирован в буфер обмена"
-                        }
-                    }
-                }
-            },
-            text = {
-                val curFile = openedReportFile
-                if (curFile != null) {
-                    val content = remember(curFile) {
-                        runCatching { curFile.readText(Charsets.UTF_8) }.getOrDefault("Не удалось прочитать файл")
-                    }
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 240.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF0A0E17))
-                            .border(1.dp, panelBorderColor, RoundedCornerShape(8.dp))
-                            .padding(8.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(content, color = Color(0xFFE2E8F0), fontSize = 11.sp, lineHeight = 15.sp)
-                    }
-                } else if (archiveFiles.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                        Text("СОХРАНЁННЫХ ОТЧЁТОВ ПОКА НЕТ", color = Color(0xFF94A3B8), fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                } else {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 230.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        archiveFiles.forEach { file ->
-                            val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(file.lastModified()))
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF0F172A))
-                                    .border(1.dp, panelBorderColor, RoundedCornerShape(8.dp))
-                                    .clickable { openedReportFile = file }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(file.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("Создан: $dateStr", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                                }
-                                Text("ОТКРЫТЬ ›", color = accentColor, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                Text(
-                                    "×",
-                                    color = Color(0xFFFCA5A5),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clickable {
-                                            file.delete()
-                                            archiveFiles = listSavedDtcReports(ctx)
-                                        }
-                                        .padding(horizontal = 4.dp)
-                                )
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                Modifier.fillMaxSize().padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth(0.96f)
+                        .fillMaxHeight(0.92f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF161B26))
+                        .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                        text = openedReportFile?.name ?: ("Архив отчётов (" + archiveFiles.size + ")"),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (openedReportFile != null) {
+                            DtcTabButton("Копировать", false, accentColor) {
+                                val txt = runCatching { openedReportFile!!.readText(Charsets.UTF_8) }.getOrDefault("")
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("DtcFile", txt))
+                                statusText = "Текст отчёта скопирован"
                             }
                         }
                     }
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (openedReportFile != null) {
-                        DtcTabButton("‹ К СПИСКУ ОТЧЁТОВ", false, accentColor) { openedReportFile = null }
+                            Text("Показаны сохранённые отчёты по knock-логам.", color = Color(0xFF94A3B8), fontSize = 11.sp)
+
+                    val curFile = openedReportFile
+                    if (curFile != null) {
+                        val content = remember(curFile) {
+runCatching { curFile.readText(Charsets.UTF_8) }.getOrDefault("Не удалось прочитать файл")
+                        }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF0A0E17))
+                                .border(1.dp, panelBorderColor, RoundedCornerShape(8.dp))
+                                .padding(10.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(content, color = Color(0xFFE2E8F0), fontSize = 11.sp, lineHeight = 15.sp)
+                        }
+                    } else {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF0F172A))
+                                .border(1.dp, Color(0xFF334155), RoundedCornerShape(10.dp))
+                                .padding(8.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (archiveFiles.isEmpty()) {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                                Text("Список пуст. Отчётов пока нет.", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                                }
+                            } else {
+                                archiveFiles.forEach { file ->
+                                    val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(file.lastModified()))
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF161B26))
+                                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(8.dp))
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(file.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(dateStr + " • " + (file.length() / 1024).coerceAtLeast(1) + " КБ", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            DtcTabButton("Открыть", false, accentColor, Modifier.weight(1f)) { openedReportFile = file }
+                                            DtcTabButton("Отправить", false, accentColor, Modifier.weight(1f)) { run { val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", file); val i = android.content.Intent(android.content.Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(android.content.Intent.EXTRA_STREAM, uri); putExtra(android.content.Intent.EXTRA_SUBJECT, file.name); addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK); clipData = android.content.ClipData.newRawUri("report", uri) }; ctx.startActivity(android.content.Intent.createChooser(i, "Отправить отчёт").apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }) } }
+                                            DtcTabButton("Удалить", false, Color(0xFFEF4444), Modifier.weight(1f), danger = true) {
+                                                runCatching { file.delete() }
+                                                archiveFiles = listSavedDtcReports(ctx)
+                                                if (openedReportFile?.absolutePath == file.absolutePath) openedReportFile = null
+                                                statusText = "Отчёт удалён: " + file.name
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    DtcTabButton("ЗАКРЫТЬ", true, accentColor) {
-                        showArchiveDialog = false
-                        openedReportFile = null
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (openedReportFile != null) {
+                            DtcTabButton("Закрыть", false, accentColor, Modifier.width(120.dp)) { openedReportFile = null }
+                        }
+                        DtcTabButton(
+                                text = if (archiveDeleteArmed) "Подтвердить удаление" else "Удалить все отчёты",
+                            active = archiveDeleteArmed,
+                            accent = Color(0xFFEF4444),
+                            modifier = Modifier.widthIn(min = 170.dp),
+                            danger = true
+                        ) {
+                            if (archiveFiles.isEmpty()) {
+                                    statusText = "Отчёты удалены из архива"
+                                archiveDeleteArmed = false
+                            } else if (!archiveDeleteArmed) {
+                                archiveDeleteArmed = true
+                                    statusText = "Нажмите ещё раз для удаления всех отчётов"
+                            } else {
+                                archiveFiles.forEach { f -> runCatching { f.delete() } }
+                                archiveFiles = listSavedDtcReports(ctx)
+                                archiveDeleteArmed = false
+                                openedReportFile = null
+                                    statusText = "Нет сохранённых отчётов для удаления"
+                            }
+                        }
+                            DtcTabButton("Закрыть", true, accentColor, Modifier.width(120.dp)) {
+                            showArchiveDialog = false
+                            openedReportFile = null
+                            archiveDeleteArmed = false
+                        }
                     }
                 }
             }
-        )
+        }
     }
     fun readModuleCodes(mod: DiagModuleTab) {
         if (!data.connected && !data.demoMode) {
@@ -466,3 +508,10 @@ fun DtcTabScreen(data: RbTelemetry) {
         }
     }
 }
+
+
+
+
+
+
+

@@ -1,4 +1,4 @@
-﻿package com.mynissan.skyline.screens.gearbox
+package com.mynissan.skyline.screens.gearbox
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border

@@ -342,6 +342,19 @@ data class CarProfile(
     val isManual: Boolean get() = gearbox.startsWith("МКПП")
     val isNeo: Boolean get() = engine.contains("NEO")
     val shortTitle: String get() = if (modelName.isNotBlank()) modelName else "$chassis • $engine"
+    val displayTitle: String get() {
+        val base = when {
+            modelGroup.isNotBlank() && chassis.isNotBlank() -> "$modelGroup $chassis"
+            modelGroup.isNotBlank() -> modelGroup
+            modelName.isNotBlank() -> modelName
+            else -> chassis
+        }
+        return base
+            .replace(Regex("\\s*\\([^)]*\\)\\s*"), " ")
+            .replace(Regex("(?i)\\bGTS-?t?\\b"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
     val redlineRpm: Float get() = when {
         engine.contains("RB26DETT") -> 8000f
         engine.contains("RB20DET") || engine.contains("NEO") -> 7500f

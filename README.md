@@ -12,15 +12,6 @@
 
 
 
-\[!\[Platform](https://shields.io)](../../releases)
-
-\[!\[Language](https://shields.io)]()
-
-\[!\[Release](https://shields.io)](../../releases)
-
-\[!\[Protocols](https://shields.io)]()
-
-
 
 \*\*Телеметрия в реальном времени, расширенное логирование, активные тесты и диагностика для автомобилей Nissan на смартфонах, планшетах и Android-магнитолах (ГУ).\*\*
 

@@ -69,19 +69,19 @@
 <img width="2400" height="1080" alt="4" src="https://github.com/user-attachments/assets/5c11f088-c388-4072-9d8c-6691bfde752b" />
 
 
-### 🚘 Поддерживаемые автомобили и оборудование
+# 🚘 Поддерживаемые автомобили и оборудование
 
-• Кузова и агрегаты:
-	• Skyline (R32, R33, R34): RB20/25/26DET(T), RB25DET NEO, 6-ст Getrag, RE4R01A, RE4R01B
-	• Laurel (C33, C34, C35): RB20, RB25, RD28
-	• Silvia (S13, S14, S15): CA18, SR20
-	• Cedric / Gloria (Y33, Y34): VQ25DD, VQ30DET, RB25DET
-	• Stagea (WC34, M35): RB25, RB26, VQ25DET, RE4R01A, RE4R01B
-• Протоколы: Nissan Consult I (14-pin), Consult II / III, OBD-II / CAN (DDL2 / ELM327).
-• Поддерживаемые адаптеры:
-	• Проводные USB-UART: FTDI, CH340/CH341/CH9102, CP2102/CP2104, PL2303, стандартные USB CDC-ACM (включая нестандартные VID/PID и работу на Android 10+).
-	• Беспроводные Bluetooth: Адаптеры для 14-pin (NC1 14PIN, HC-05, HC-06) с автоопределением в режиме «Авто», а также ELM327.
-	• Кастомные мосты: Устойчивая работа с беспроводными мостами CP2102 + ESP32 и ESP32-S2/S3/C3 (удержание COM-порта при высоких задержках).
+### * Кузова и агрегаты:
+	** Skyline (R32, R33, R34): RB20/25/26DET(T), RB25DET NEO, 6-ст Getrag, RE4R01A, RE4R01B
+	** Laurel (C33, C34, C35): RB20, RB25, RD28
+	** Silvia (S13, S14, S15): CA18, SR20
+	** Cedric / Gloria (Y33, Y34): VQ25DD, VQ30DET, RB25DET
+	** Stagea (WC34, M35): RB25, RB26, VQ25DET, RE4R01A, RE4R01B
+### * Протоколы: Nissan Consult I (14-pin), Consult II / III, OBD-II / CAN (DDL2 / ELM327).
+### * Поддерживаемые адаптеры:
+	** Проводные USB-UART: FTDI, CH340/CH341/CH9102, CP2102/CP2104, PL2303, стандартные USB CDC-ACM (включая нестандартные VID/PID и работу на Android 10+).
+	** Беспроводные Bluetooth: Адаптеры для 14-pin (NC1 14PIN, HC-05, HC-06) с автоопределением в режиме «Авто», а также ELM327.
+	** Кастомные мосты: Устойчивая работа с беспроводными мостами CP2102 + ESP32 и ESP32-S2/S3/C3 (удержание COM-порта при высоких задержках).
 
 <img width="2400" height="1080" alt="7" src="https://github.com/user-attachments/assets/8e0da5e8-3a9a-4158-b5fd-c878d87084d1" />
 <img width="2400" height="1080" alt="6" src="https://github.com/user-attachments/assets/d127bb25-7f43-4920-b3c8-3dfae685701a" />

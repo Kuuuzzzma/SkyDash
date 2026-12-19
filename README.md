@@ -72,13 +72,17 @@
 # 🚘 Поддерживаемые автомобили и оборудование
 
  ### Кузова и агрегаты:
+ 
 	* Skyline (R32, R33, R34): RB20/25/26DET(T), RB25DET NEO, 6-ст Getrag, RE4R01A, RE4R01B
 	* Laurel (C33, C34, C35): RB20, RB25, RD28
 	* Silvia (S13, S14, S15): CA18, SR20
 	* Cedric / Gloria (Y33, Y34): VQ25DD, VQ30DET, RB25DET
 	* Stagea (WC34, M35): RB25, RB26, VQ25DET, RE4R01A, RE4R01B
-### Протоколы: Nissan Consult I (14-pin), Consult II / III, OBD-II / CAN (DDL2 / ELM327).
-    * Поддерживаемые адаптеры:
+	
+### Протоколы: Nissan Consult I (14-pin), Consult II / III, OBD-II / CAN (DDL2 / ELM327)
+
+### Поддерживаемые адаптеры:
+
 	* Проводные USB-UART: FTDI, CH340/CH341/CH9102, CP2102/CP2104, PL2303, стандартные USB CDC-ACM (включая нестандартные VID/PID и работу на Android 10+).
 	* Беспроводные Bluetooth: Адаптеры для 14-pin (NC1 14PIN, HC-05, HC-06) с автоопределением в режиме «Авто», а также ELM327.
 	* Кастомные мосты: Устойчивая работа с беспроводными мостами CP2102 + ESP32 и ESP32-S2/S3/C3 (удержание COM-порта при высоких задержках).

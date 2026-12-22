@@ -84,7 +84,7 @@
 * Silvia (S13, S14, S15): CA18, SR20
 * Cedric / Gloria (Y33, Y34): VQ25DD, VQ30DET, RB25DET
 * Stagea (WC34, M35): RB25, RB26, VQ25DET
-* 6-ст Getrag, RE4R01A, RE4R01B, RE4R01A, RE4R01B, RE5R01A, RE5R05A, RL4F03A
+* Трансмиссии: МКПП (5-ст / 6-ст Getrag), АКПП (RE4R01A, RE4R01B, RE4F04A, RE4F04B, RL4F03A — 4-ст; RE5R01A, RE5R05A — 5-ст)
 	
 ### Протоколы: 
 * Nissan Consult I (14-pin)
